@@ -35,9 +35,10 @@ assets locais sem dependências de CDN.
 ## Banco de dados
 
 SQLite é inicializado automaticamente pelo backend. O arquivo configurado em
-`PAYMENT_DATABASE` contém lojistas, checkouts, tentativas de pagamento, chaves de
-idempotência e lançamentos contábeis. Para persistir dados entre reinicializações,
-aponte a variável para um caminho durável, por exemplo:
+`PAYMENT_DATABASE` contém lojistas, checkouts, tentativas de pagamento,
+estornos, eventos da outbox, importações de conciliação, chaves de idempotência
+e lançamentos contábeis. Para persistir dados entre reinicializações, aponte a
+variável para um caminho durável, por exemplo:
 
 ```bash
 mkdir -p "$HOME/.local/share/enterprise-payments"
@@ -51,8 +52,9 @@ replicação nem alta disponibilidade.
 ## API
 
 Valores monetários são inteiros em unidades mínimas (por exemplo, `1099` = R$ 10,99).
-As rotas de lojista exigem `Authorization: Bearer <api_key>`. Toda operação de
-pagamento `POST` exige o header `Idempotency-Key` (1–128 caracteres).
+As rotas de lojista exigem `Authorization: Bearer <api_key>`. Criação de
+checkout, pagamento, estorno e importação de extrato exigem `Idempotency-Key`
+(1–128 caracteres).
 
 ### Provisionar lojista (administrador)
 
@@ -94,7 +96,9 @@ curl -sS http://127.0.0.1:8080/v1/checkouts/CHECKOUT_ID/payments \
 ```text
 GET /v1/merchants/me
 GET /v1/checkouts/{checkout_id}
+GET /v1/checkouts?limit=25
 GET /v1/ledger/{payment_id}
+GET /v1/dashboard
 GET /health
 ```
 
@@ -106,6 +110,52 @@ resposta original; reutilizá-la com outro conteúdo retorna `409`.
 Todas as consultas e operações são isoladas por lojista; credenciais ausentes
 ou inválidas são rejeitadas.
 
+### Estornar pagamento
+
+Estornos podem ser parciais. O total acumulado não pode ultrapassar o valor
+aprovado; cada estorno grava uma transação balanceada no ledger.
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/payments/PAYMENT_ID/refunds \
+  -H 'Authorization: Bearer SUA_API_KEY' \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: estorno-123' \
+  -d '{"amount_minor":500}'
+```
+
+### Eventos para webhooks
+
+Eventos `payment.approved`, `payment.declined` e `payment.refunded` são
+registrados na mesma transação do pagamento/estorno. Consumidores do lojista
+consultam a outbox e confirmam o processamento:
+
+```text
+GET  /v1/webhooks/events?limit=50
+POST /v1/webhooks/events/{event_id}/ack
+```
+
+O `POST` de confirmação recebe `{}` como corpo. A fila é persistida e isolada
+por lojista. Nesta versão, a entrega é feita por polling e confirmação; não há
+dispatcher de HTTP para URLs externas.
+
+### Importar extrato para conciliação
+
+Envie até 1000 registros por importação. O backend cruza referência do provedor,
+valor e moeda com pagamentos aprovados e classifica itens como `matched`,
+`mismatch`, `unmatched` ou `duplicate`.
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/reconciliation/import \
+  -H 'Authorization: Bearer SUA_API_KEY' \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: extrato-2026-01' \
+  -d '{"records":[{"reference":"sim_REFERENCIA","amount_minor":1099,"currency":"BRL"}]}'
+```
+
+Consulte os itens e totais com `GET /v1/reconciliation/imports/{import_id}`.
+O painel também aceita linhas CSV no formato
+`referência,valor_em_centavos,moeda`.
+
 ## Testes
 
 ```bash
@@ -116,7 +166,8 @@ python -m unittest discover -s tests -v
 
 Inclui API HTTP, painel web, provisionamento administrativo de lojistas, chaves
 de API armazenadas como hash, isolamento entre lojistas, persistência SQLite,
-checkout, uma tentativa simulada por checkout, idempotência e ledger balanceado.
-Ainda não inclui integrações com adquirentes, entrega de webhooks, captura ou
-estorno, reconciliação, payout, conformidade PCI-DSS, alta disponibilidade nem
+checkout, pagamentos simulados, idempotência, ledger balanceado, estornos
+parciais, outbox persistente para eventos, importação e conciliação de extratos.
+Ainda não inclui integrações com adquirentes, entrega HTTP automática de
+webhooks, captura, payouts, conformidade PCI-DSS, alta disponibilidade nem
 deploy em nuvem.

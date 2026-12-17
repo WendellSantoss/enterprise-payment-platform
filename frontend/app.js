@@ -11,6 +11,11 @@ const elements = {
   checkoutMessage: document.querySelector("#checkout-message"),
   checkoutList: document.querySelector("#checkout-list"),
   checkoutCount: document.querySelector("#checkout-count"),
+  webhookEvents: document.querySelector("#webhook-events"),
+  refreshEvents: document.querySelector("#refresh-events"),
+  reconciliationForm: document.querySelector("#reconciliation-form"),
+  reconciliationMessage: document.querySelector("#reconciliation-message"),
+  reconciliationResults: document.querySelector("#reconciliation-results"),
 };
 
 let apiKey = sessionStorage.getItem("payment-api-key");
@@ -72,6 +77,7 @@ function renderCheckouts(checkouts) {
     const item = document.createElement("article");
     item.className = "checkout-item";
     item.dataset.checkoutId = checkout.id;
+    item.dataset.currency = checkout.currency;
 
     const main = document.createElement("div");
     main.className = "checkout-main";
@@ -108,6 +114,14 @@ function renderCheckouts(checkouts) {
         button.textContent = outcome === "approved" ? "Simular aprovação" : "Simular recusa";
         buttons.append(button);
       }
+    } else if (checkout.status === "paid" && checkout.refundable_amount_minor > 0) {
+      const refundButton = document.createElement("button");
+      refundButton.type = "button";
+      refundButton.className = "small-button";
+      refundButton.dataset.refundPaymentId = checkout.payment_id;
+      refundButton.dataset.refundableAmountMinor = String(checkout.refundable_amount_minor);
+      refundButton.textContent = "Estornar saldo";
+      buttons.append(refundButton);
     } else if (checkout.payment_id) {
       const ledgerButton = document.createElement("button");
       ledgerButton.type = "button";
@@ -132,7 +146,41 @@ async function refreshDashboard() {
   document.querySelector("#metric-paid").textContent = String(summary.by_status.paid);
   document.querySelector("#metric-pending").textContent = String(summary.by_status.created);
   document.querySelector("#metric-failed").textContent = String(summary.by_status.failed);
+  document.querySelector("#metric-refunds").textContent = String(summary.refund_count);
   renderCheckouts(checkoutsResponse.checkouts);
+  await refreshWebhookEvents();
+}
+
+async function refreshWebhookEvents() {
+  const { events } = await api("/v1/webhooks/events?limit=25");
+  elements.webhookEvents.replaceChildren();
+  if (!events.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "Nenhum evento pendente.";
+    elements.webhookEvents.append(empty);
+    return;
+  }
+  for (const event of events) {
+    const item = document.createElement("article");
+    item.className = "event-item";
+    item.dataset.eventId = event.id;
+    const details = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "event-name";
+    name.textContent = event.event_type;
+    const date = document.createElement("div");
+    date.className = "event-date";
+    date.textContent = formatDate(event.created_at);
+    details.append(name, date);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "small-button";
+    button.dataset.ackEvent = event.id;
+    button.textContent = "Confirmar";
+    item.append(details, button);
+    elements.webhookEvents.append(item);
+  }
 }
 
 async function authenticate() {
@@ -214,6 +262,20 @@ elements.checkoutList.addEventListener("click", async (event) => {
         body: JSON.stringify({ outcome: button.dataset.outcome }),
       });
       await refreshDashboard();
+    } else if (button.dataset.refundPaymentId) {
+      const maxAmount = (Number(button.dataset.refundableAmountMinor) / 100).toFixed(2);
+      const enteredAmount = window.prompt(
+        `Valor do estorno (máximo ${maxAmount} ${checkout.dataset.currency}):`,
+        maxAmount,
+      );
+      if (enteredAmount === null) return;
+      const amountMinor = parseAmount(enteredAmount);
+      await api(`/v1/payments/${button.dataset.refundPaymentId}/refunds`, {
+        method: "POST",
+        headers: { "Idempotency-Key": crypto.randomUUID() },
+        body: JSON.stringify({ amount_minor: amountMinor }),
+      });
+      await refreshDashboard();
     } else if (button.dataset.ledgerId) {
       const { entries } = await api(`/v1/ledger/${button.dataset.ledgerId}`);
       const output = document.createElement("pre");
@@ -225,6 +287,60 @@ elements.checkoutList.addEventListener("click", async (event) => {
     }
   } catch (error) {
     elements.dashboardError.textContent = error.message;
+  }
+});
+
+elements.webhookEvents.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-ack-event]");
+  if (!button) return;
+  try {
+    await api(`/v1/webhooks/events/${button.dataset.ackEvent}/ack`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    await refreshWebhookEvents();
+  } catch (error) {
+    elements.dashboardError.textContent = error.message;
+  }
+});
+
+elements.refreshEvents.addEventListener("click", async () => {
+  try {
+    await refreshWebhookEvents();
+  } catch (error) {
+    elements.dashboardError.textContent = error.message;
+  }
+});
+
+elements.reconciliationForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  elements.reconciliationMessage.textContent = "";
+  elements.reconciliationResults.hidden = true;
+  try {
+    const lines = document.querySelector("#statement-records").value
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const records = lines.map((line) => {
+      const [reference, amount, currency, ...extra] = line.split(",").map((part) => part.trim());
+      if (extra.length || !reference || !/^\d+$/.test(amount) || !currency) {
+        throw new Error("Cada linha deve ter referência, valor em centavos e moeda separados por vírgula.");
+      }
+      return { reference, amount_minor: Number(amount), currency: currency.toUpperCase() };
+    });
+    const result = await api("/v1/reconciliation/import", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ records }),
+    });
+    const details = await api(`/v1/reconciliation/imports/${result.id}`);
+    elements.reconciliationResults.textContent = JSON.stringify(details, null, 2);
+    elements.reconciliationResults.hidden = false;
+    elements.reconciliationMessage.textContent =
+      `Conciliados: ${result.matched}; divergentes: ${result.mismatch}; ` +
+      `não encontrados: ${result.unmatched}; duplicados: ${result.duplicate}.`;
+  } catch (error) {
+    elements.reconciliationMessage.textContent = error.message;
   }
 });
 

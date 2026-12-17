@@ -141,6 +141,161 @@ class PaymentApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(entries_response["entries"], [])
 
+    def test_partial_refund_posts_balanced_ledger_and_enforces_remaining_balance(self):
+        _, checkout = self.request(
+            "POST",
+            "/v1/checkouts",
+            {"amount_minor": 1000, "currency": "BRL"},
+            "refund-checkout",
+        )
+        _, payment = self.request(
+            "POST",
+            f"/v1/checkouts/{checkout['id']}/payments",
+            {"outcome": "approved"},
+            "refund-payment",
+        )
+
+        status, refund = self.request(
+            "POST",
+            f"/v1/payments/{payment['id']}/refunds",
+            {"amount_minor": 400},
+            "refund-1",
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(refund["status"], "succeeded")
+        status, ledger = self.request(
+            "GET", f"/v1/ledger/{refund['ledger_transaction_id']}"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([entry["side"] for entry in ledger["entries"]], ["debit", "credit"])
+        self.assertEqual([entry["amount_minor"] for entry in ledger["entries"]], [400, 400])
+
+        status, replay = self.request(
+            "POST",
+            f"/v1/payments/{payment['id']}/refunds",
+            {"amount_minor": 400},
+            "refund-1",
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(replay, refund)
+
+        status, conflict = self.request(
+            "POST",
+            f"/v1/payments/{payment['id']}/refunds",
+            {"amount_minor": 601},
+            "refund-too-large",
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("saldo reembolsável", conflict["error"])
+
+        status, dashboard = self.request("GET", "/v1/dashboard")
+        self.assertEqual(status, 200)
+        self.assertEqual(dashboard["refund_count"], 1)
+        self.assertEqual(dashboard["refunded_volume"], [{"currency": "BRL", "amount_minor": 400}])
+
+    def test_webhook_outbox_is_persistent_and_acknowledgement_is_scoped(self):
+        _, checkout = self.request(
+            "POST",
+            "/v1/checkouts",
+            {"amount_minor": 700, "currency": "BRL"},
+            "event-checkout",
+        )
+        _, payment = self.request(
+            "POST",
+            f"/v1/checkouts/{checkout['id']}/payments",
+            {"outcome": "approved"},
+            "event-payment",
+        )
+
+        status, response = self.request("GET", "/v1/webhooks/events")
+        self.assertEqual(status, 200)
+        event = response["events"][0]
+        self.assertEqual(event["event_type"], "payment.approved")
+        self.assertEqual(event["payload"]["data"]["payment_id"], payment["id"])
+
+        _, second_merchant = self.request(
+            "POST",
+            "/v1/merchants",
+            {"name": "Loja isolada"},
+            token="admin-secret",
+        )
+        status, _ = self.request(
+            "POST",
+            f"/v1/webhooks/events/{event['id']}/ack",
+            {},
+            token=second_merchant["api_key"],
+        )
+        self.assertEqual(status, 404)
+
+        status, ack = self.request(
+            "POST", f"/v1/webhooks/events/{event['id']}/ack", {}
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(ack["status"], "acknowledged")
+        _, pending = self.request("GET", "/v1/webhooks/events")
+        self.assertEqual(pending["events"], [])
+
+    def test_reconciliation_matches_mismatches_and_duplicates_statement_lines(self):
+        provider_references = []
+        for index, amount in enumerate((300, 450), start=1):
+            _, checkout = self.request(
+                "POST",
+                "/v1/checkouts",
+                {"amount_minor": amount, "currency": "BRL"},
+                f"recon-checkout-{index}",
+            )
+            _, payment = self.request(
+                "POST",
+                f"/v1/checkouts/{checkout['id']}/payments",
+                {"outcome": "approved"},
+                f"recon-payment-{index}",
+            )
+            provider_references.append(payment["provider_reference"])
+
+        records = [
+            {
+                "reference": provider_references[0],
+                "amount_minor": 300,
+                "currency": "BRL",
+            },
+            {
+                "reference": provider_references[1],
+                "amount_minor": 451,
+                "currency": "BRL",
+            },
+            {"reference": "unknown-reference", "amount_minor": 100, "currency": "BRL"},
+            {"reference": "unknown-reference", "amount_minor": 100, "currency": "BRL"},
+        ]
+        status, imported = self.request(
+            "POST",
+            "/v1/reconciliation/import",
+            {"records": records},
+            "reconciliation-1",
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(imported["matched"], 1)
+        self.assertEqual(imported["mismatch"], 1)
+        self.assertEqual(imported["unmatched"], 1)
+        self.assertEqual(imported["duplicate"], 1)
+
+        status, replay = self.request(
+            "POST",
+            "/v1/reconciliation/import",
+            {"records": records},
+            "reconciliation-1",
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(replay, imported)
+
+        status, details = self.request(
+            "GET", f"/v1/reconciliation/imports/{imported['id']}"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [item["status"] for item in details["items"]],
+            ["matched", "mismatch", "unmatched", "duplicate"],
+        )
+
     def test_validation_requires_idempotency_key_and_minor_units(self):
         status, body = self.request(
             "POST",

@@ -68,6 +68,11 @@
             <strong id="metric-failed" class="metric-value">0</strong>
             <span class="metric-caption">Pagamentos não aprovados</span>
           </article>
+          <article class="metric-card">
+            <span class="metric-label">Estornos</span>
+            <strong id="metric-refunds" class="metric-value">0</strong>
+            <span class="metric-caption">Devoluções registradas</span>
+          </article>
         </section>
 
         <div class="content-grid">
@@ -118,6 +123,42 @@
             <div id="checkout-list" class="checkout-list">
               <div class="empty-state">Entre no painel para carregar seus checkouts.</div>
             </div>
+          </section>
+        </div>
+
+        <div class="operations-grid">
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
+                <div class="eyebrow">Mensageria</div>
+                <h2>Outbox de webhooks</h2>
+              </div>
+              <button id="refresh-events" class="small-button" type="button">Atualizar</button>
+            </div>
+            <p class="muted small-copy">Eventos persistidos aguardando confirmação do seu consumidor.</p>
+            <div id="webhook-events" class="event-list">
+              <div class="empty-state">Nenhum evento pendente.</div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
+                <div class="eyebrow">Conciliação</div>
+                <h2>Importar extrato</h2>
+              </div>
+              <span class="icon-badge" aria-hidden="true">⇄</span>
+            </div>
+            <p class="muted small-copy">Cole linhas CSV no formato: referência,valor_em_centavos,moeda.</p>
+            <form id="reconciliation-form" class="stack">
+              <label for="statement-records">Lançamentos do extrato</label>
+              <textarea id="statement-records" rows="5"
+                        placeholder="sim_referencia,1099,BRL&#10;outra_referencia,2500,BRL"
+                        required></textarea>
+              <button class="button button-secondary" type="submit">Conciliar extrato</button>
+              <p id="reconciliation-message" class="form-message" role="status"></p>
+              <pre id="reconciliation-results" class="ledger-view" hidden></pre>
+            </form>
           </section>
         </div>
       </section>
