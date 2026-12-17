@@ -130,6 +130,37 @@
           <section class="panel">
             <div class="panel-heading">
               <div>
+                <div class="eyebrow">Liquidação</div>
+                <h2>Saldo e repasses</h2>
+              </div>
+              <span class="icon-badge" aria-hidden="true">↗</span>
+            </div>
+            <div id="available-balances" class="balance-list">
+              <div class="empty-state">Nenhum saldo disponível.</div>
+            </div>
+            <form id="payout-form" class="stack payout-form">
+              <label for="payout-amount">Valor do repasse</label>
+              <div class="form-row">
+                <input id="payout-amount" inputmode="decimal" placeholder="0,00" required>
+                <select id="payout-currency" aria-label="Moeda do repasse">
+                  <option value="">Sem saldo disponível</option>
+                </select>
+              </div>
+              <button id="payout-submit" class="button button-primary" type="submit" disabled>
+                Simular repasse
+              </button>
+              <p id="payout-message" class="form-message" role="status"></p>
+            </form>
+            <div id="payout-list" class="payout-list"></div>
+            <p class="simulation-note">
+              <strong>Repasse simulado</strong>
+              <span>Nenhuma transferência bancária real é realizada.</span>
+            </p>
+          </section>
+
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
                 <div class="eyebrow">Mensageria</div>
                 <h2>Outbox de webhooks</h2>
               </div>

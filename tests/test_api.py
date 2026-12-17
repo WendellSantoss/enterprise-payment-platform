@@ -193,6 +193,90 @@ class PaymentApiTests(unittest.TestCase):
         self.assertEqual(dashboard["refund_count"], 1)
         self.assertEqual(dashboard["refunded_volume"], [{"currency": "BRL", "amount_minor": 400}])
 
+    def test_payout_debits_available_balance_and_records_ledger_transaction(self):
+        _, checkout = self.request(
+            "POST",
+            "/v1/checkouts",
+            {"amount_minor": 5000, "currency": "BRL"},
+            "payout-checkout",
+        )
+        _, payment = self.request(
+            "POST",
+            f"/v1/checkouts/{checkout['id']}/payments",
+            {"outcome": "approved"},
+            "payout-payment",
+        )
+        self.request(
+            "POST",
+            f"/v1/payments/{payment['id']}/refunds",
+            {"amount_minor": 500},
+            "payout-refund",
+        )
+
+        status, balances = self.request("GET", "/v1/balances")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            balances["balances"], [{"currency": "BRL", "available_minor": 4500}]
+        )
+
+        status, payout = self.request(
+            "POST",
+            "/v1/payouts",
+            {"amount_minor": 2000, "currency": "BRL"},
+            "payout-1",
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(payout["status"], "simulated")
+
+        status, replay = self.request(
+            "POST",
+            "/v1/payouts",
+            {"amount_minor": 2000, "currency": "BRL"},
+            "payout-1",
+        )
+        self.assertEqual(status, 201)
+        self.assertEqual(replay, payout)
+
+        status, ledger = self.request(
+            "GET", f"/v1/ledger/{payout['ledger_transaction_id']}"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual([entry["side"] for entry in ledger["entries"]], ["debit", "credit"])
+        self.assertEqual([entry["amount_minor"] for entry in ledger["entries"]], [2000, 2000])
+
+        _, balances_after = self.request("GET", "/v1/balances")
+        self.assertEqual(
+            balances_after["balances"], [{"currency": "BRL", "available_minor": 2500}]
+        )
+        _, payout_list = self.request("GET", "/v1/payouts?limit=10")
+        self.assertEqual(payout_list["payouts"][0]["id"], payout["id"])
+        _, dashboard = self.request("GET", "/v1/dashboard")
+        self.assertEqual(dashboard["payout_count"], 1)
+
+        status, conflict = self.request(
+            "POST",
+            "/v1/payouts",
+            {"amount_minor": 2501, "currency": "BRL"},
+            "payout-too-large",
+        )
+        self.assertEqual(status, 409)
+        self.assertIn("Saldo disponível insuficiente", conflict["error"])
+
+        _, second_merchant = self.request(
+            "POST",
+            "/v1/merchants",
+            {"name": "Loja sem saldo"},
+            token="admin-secret",
+        )
+        status, _ = self.request(
+            "POST",
+            "/v1/payouts",
+            {"amount_minor": 1, "currency": "BRL"},
+            "other-merchant-payout",
+            token=second_merchant["api_key"],
+        )
+        self.assertEqual(status, 409)
+
     def test_webhook_outbox_is_persistent_and_acknowledgement_is_scoped(self):
         _, checkout = self.request(
             "POST",

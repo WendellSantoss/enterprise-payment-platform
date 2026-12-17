@@ -16,6 +16,13 @@ const elements = {
   reconciliationForm: document.querySelector("#reconciliation-form"),
   reconciliationMessage: document.querySelector("#reconciliation-message"),
   reconciliationResults: document.querySelector("#reconciliation-results"),
+  availableBalances: document.querySelector("#available-balances"),
+  payoutForm: document.querySelector("#payout-form"),
+  payoutAmount: document.querySelector("#payout-amount"),
+  payoutCurrency: document.querySelector("#payout-currency"),
+  payoutSubmit: document.querySelector("#payout-submit"),
+  payoutMessage: document.querySelector("#payout-message"),
+  payoutList: document.querySelector("#payout-list"),
 };
 
 let apiKey = sessionStorage.getItem("payment-api-key");
@@ -136,11 +143,65 @@ function renderCheckouts(checkouts) {
   }
 }
 
+function renderBalances(balances) {
+  elements.availableBalances.replaceChildren();
+  elements.payoutCurrency.replaceChildren();
+  elements.payoutSubmit.disabled = balances.length === 0;
+  if (!balances.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    empty.textContent = "Nenhum saldo disponível para repasse.";
+    elements.availableBalances.append(empty);
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "Sem saldo disponível";
+    elements.payoutCurrency.append(option);
+    return;
+  }
+
+  for (const balance of balances) {
+    const row = document.createElement("div");
+    row.className = "balance-row";
+    const currency = document.createElement("span");
+    currency.textContent = balance.currency;
+    const amount = document.createElement("strong");
+    amount.textContent = formatMoney(balance.available_minor, balance.currency);
+    row.append(currency, amount);
+    elements.availableBalances.append(row);
+
+    const option = document.createElement("option");
+    option.value = balance.currency;
+    option.textContent = balance.currency;
+    elements.payoutCurrency.append(option);
+  }
+}
+
+function renderPayouts(payouts) {
+  elements.payoutList.replaceChildren();
+  if (!payouts.length) return;
+  const heading = document.createElement("h3");
+  heading.className = "payout-history-heading";
+  heading.textContent = "Repasses recentes";
+  elements.payoutList.append(heading);
+  for (const payout of payouts) {
+    const row = document.createElement("div");
+    row.className = "payout-row";
+    const details = document.createElement("span");
+    details.textContent = `${formatMoney(payout.amount_minor, payout.currency)} · Simulado`;
+    const date = document.createElement("time");
+    date.dateTime = payout.created_at;
+    date.textContent = formatDate(payout.created_at);
+    row.append(details, date);
+    elements.payoutList.append(row);
+  }
+}
+
 async function refreshDashboard() {
   elements.dashboardError.textContent = "";
-  const [summary, checkoutsResponse] = await Promise.all([
+  const [summary, checkoutsResponse, payoutsResponse] = await Promise.all([
     api("/v1/dashboard"),
     api("/v1/checkouts?limit=25"),
+    api("/v1/payouts?limit=10"),
   ]);
   document.querySelector("#metric-total").textContent = String(summary.checkouts);
   document.querySelector("#metric-paid").textContent = String(summary.by_status.paid);
@@ -148,6 +209,8 @@ async function refreshDashboard() {
   document.querySelector("#metric-failed").textContent = String(summary.by_status.failed);
   document.querySelector("#metric-refunds").textContent = String(summary.refund_count);
   renderCheckouts(checkoutsResponse.checkouts);
+  renderBalances(summary.available_balances);
+  renderPayouts(payoutsResponse.payouts);
   await refreshWebhookEvents();
 }
 
@@ -247,6 +310,28 @@ elements.checkoutForm.addEventListener("submit", async (event) => {
     await refreshDashboard();
   } catch (error) {
     elements.checkoutMessage.textContent = error.message;
+  }
+});
+
+elements.payoutForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  elements.payoutMessage.textContent = "";
+  try {
+    const amountMinor = parseAmount(elements.payoutAmount.value);
+    const payout = await api("/v1/payouts", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({
+        amount_minor: amountMinor,
+        currency: elements.payoutCurrency.value,
+      }),
+    });
+    elements.payoutAmount.value = "";
+    elements.payoutMessage.textContent =
+      `Repasse simulado: ${formatMoney(payout.amount_minor, payout.currency)}.`;
+    await refreshDashboard();
+  } catch (error) {
+    elements.payoutMessage.textContent = error.message;
   }
 });
 

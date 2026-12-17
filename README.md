@@ -3,8 +3,8 @@
 Plataforma full-stack de pagamentos para desenvolvimento e demonstração. O
 repositório reúne uma API HTTP em Python, um painel web para lojistas e um banco
 SQLite persistente. O fluxo cobre provisionamento de lojistas, checkout,
-pagamento simulado, ledger de partidas dobradas, estorno parcial, eventos em
-outbox e conciliação de extratos.
+pagamento simulado, ledger de partidas dobradas, estorno parcial, saldo
+disponível, repasses simulados, eventos em outbox e conciliação de extratos.
 
 > [!WARNING]
 > **Este projeto não processa pagamentos reais e não está pronto para produção.**
@@ -25,6 +25,7 @@ outbox e conciliação de extratos.
 - [Convenções da API](#convenções-da-api)
 - [Referência de endpoints](#referência-de-endpoints)
 - [Fluxos de negócio](#fluxos-de-negócio)
+- [Liquidação e repasses](#liquidação-e-repasses)
 - [Persistência e modelo de dados](#persistência-e-modelo-de-dados)
 - [Testes e validação](#testes-e-validação)
 - [Segurança e privacidade](#segurança-e-privacidade)
@@ -198,6 +199,8 @@ O painel oferece:
 - Contadores de checkouts, aprovados, pendentes, recusados e estornos.
 - Criação de checkout com moeda e descrição.
 - Simulação de aprovação ou recusa para checkouts pendentes.
+- Consulta de saldos por moeda e solicitação de repasse simulado.
+- Histórico de repasses feitos pela loja.
 - Consulta dos lançamentos do ledger.
 - Solicitação de estorno parcial do saldo disponível.
 - Visualização e confirmação de eventos pendentes da outbox.
@@ -255,8 +258,8 @@ zero e valores negativos não são aceitos.
 
 ### Idempotência
 
-As operações de criação de checkout, pagamento, estorno e importação de extrato
-exigem `Idempotency-Key` com 1 a 128 caracteres.
+As operações de criação de checkout, pagamento, estorno, repasse e importação de
+extrato exigem `Idempotency-Key` com 1 a 128 caracteres.
 
 - A chave é guardada por escopo de operação e lojista.
 - A primeira chamada persiste o hash da requisição e sua resposta.
@@ -304,6 +307,8 @@ inválidas retornam `401`.
 | `GET` | `/assets/styles.css` | Não | CSS do painel |
 | `GET` | `/v1/dashboard` | Lojista | Contadores e volumes agregados |
 | `GET` | `/v1/merchants/me` | Lojista | Identidade da loja autenticada |
+| `GET` | `/v1/balances` | Lojista | Saldos disponíveis agrupados por moeda |
+| `GET` | `/v1/payouts?limit=25` | Lojista | Lista repasses recentes |
 
 `/health` é um endpoint de disponibilidade do processo; não verifica a saúde
 de serviços externos porque não há integrações externas nesta versão.
@@ -374,9 +379,9 @@ reprocessamento ou retentativa neste MVP.
 
 | Método | Rota | Auth | Descrição |
 | --- | --- | --- | --- |
-| `GET` | `/v1/ledger/{transaction_id}` | Lojista | Consulta lançamentos de pagamento ou estorno |
+| `GET` | `/v1/ledger/{transaction_id}` | Lojista | Consulta lançamentos de pagamento, estorno ou repasse |
 
-O `transaction_id` pode ser o identificador do pagamento ou do estorno. O
+O `transaction_id` pode ser o identificador do pagamento, do estorno ou do repasse. O
 endpoint retorna `{"entries":[...]}`; transações sem lançamentos (por exemplo,
 pagamentos recusados) têm uma lista vazia.
 
@@ -409,6 +414,56 @@ curl -sS http://127.0.0.1:8080/v1/payments/PAYMENT_ID/refunds \
 A resposta contém o ID do estorno, pagamento associado, valor, moeda, status e
 `ledger_transaction_id`.
 
+### Liquidação e repasses
+
+| Método | Rota | Auth | Idempotência | Descrição |
+| --- | --- | --- | --- | --- |
+| `GET` | `/v1/balances` | Lojista | — | Consulta saldo disponível por moeda |
+| `GET` | `/v1/payouts?limit=25` | Lojista | — | Lista repasses simulados recentes |
+| `POST` | `/v1/payouts` | Lojista | Obrigatória | Registra repasse simulado |
+
+O saldo disponível é calculado a partir do saldo líquido da conta de passivo do
+lojista: pagamentos aprovados aumentam o valor devido, enquanto estornos e
+repasses anteriores o reduzem. A consulta agrupa o saldo por moeda e não mistura
+BRL, USD, EUR ou outras moedas.
+
+Exemplo de consulta:
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/balances \
+  -H "Authorization: Bearer $MERCHANT_API_KEY"
+```
+
+Resposta ilustrativa:
+
+```json
+{
+  "balances": [
+    {"currency":"BRL","available_minor":9500}
+  ]
+}
+```
+
+Solicite um repasse com valor em unidades mínimas:
+
+```bash
+curl -sS http://127.0.0.1:8080/v1/payouts \
+  -H "Authorization: Bearer $MERCHANT_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: repasse-0001" \
+  -d '{"amount_minor":2500,"currency":"BRL"}'
+```
+
+O backend valida o saldo dentro de uma transação de escrita. Se o valor
+solicitado exceder o saldo naquela moeda, retorna `409 Conflict` e não grava
+repasse nem lançamentos.
+
+Um repasse aceito tem `status` igual a `simulated`: isso significa que o fluxo
+foi registrado localmente, não que houve uma transferência bancária. A
+idempotência impede que a repetição da mesma solicitação debite o saldo duas
+vezes. O histórico é consultado com `GET /v1/payouts?limit=25`; o parâmetro
+`limit` aceita de 1 a 100 registros.
+
 ### Eventos da outbox para webhooks
 
 | Método | Rota | Auth | Descrição |
@@ -434,6 +489,7 @@ Eventos gerados:
 | `payment.approved` | Pagamento simulado aprovado |
 | `payment.declined` | Pagamento simulado recusado |
 | `payment.refunded` | Estorno parcial ou total registrado |
+| `payout.simulated` | Repasse simulado registrado |
 
 O evento inclui `id`, `type`, `created_at` e `data`. A outbox é persistida na
 mesma transação de negócio, isolada por lojista e mantém eventos pendentes até
@@ -549,6 +605,18 @@ inteligente, roteamento multiadquirente ou recuperação de falha de provedor.
 A verificação transacional evita que duas solicitações simultâneas reembolsem
 mais que o total aprovado, desde que todas as escritas usem o mesmo banco SQLite.
 
+### Repasse simulado
+
+1. A API calcula o saldo líquido do lojista para cada moeda.
+2. O lojista solicita valor e moeda em `POST /v1/payouts`.
+3. A validação de saldo e a gravação são feitas sob a mesma transação de escrita.
+4. O repasse reduz o passivo devido ao lojista por meio de lançamentos balanceados.
+5. Um evento `payout.simulated` é criado e a resposta idempotente é persistida.
+
+Pagamentos aprovados aumentam o saldo disponível; estornos e repasses anteriores
+o diminuem. A operação não transfere dinheiro: `simulated` representa somente o
+fluxo local de liquidação.
+
 ### Conciliação
 
 1. O lojista envia os registros do extrato com uma chave idempotente.
@@ -581,6 +649,7 @@ habilita `foreign_keys` e define timeout para lock. A aplicação executa
 | `checkouts` | Valor, moeda, descrição e estado do checkout |
 | `payments` | Tentativa simulada e referência do provedor fictício |
 | `ledger_entries` | Lançamentos contábeis de débito e crédito |
+| `payouts` | Repasses simulados realizados para o lojista |
 | `idempotency_keys` | Hash da entrada e resposta estável por operação |
 | `refunds` | Estornos parciais ligados a pagamento e lojista |
 | `webhook_events` | Eventos pendentes ou confirmados da outbox |
@@ -589,7 +658,7 @@ habilita `foreign_keys` e define timeout para lock. A aplicação executa
 
 As tabelas de domínio usam UUIDs para identificadores externos. `ledger_entries`
 usa uma chave sequencial interna e associa a transação por `transaction_id`.
-Esse campo pode apontar para um pagamento ou para um estorno.
+Esse campo pode apontar para um pagamento, estorno ou repasse.
 
 ### Ledger de partidas dobradas
 
@@ -607,9 +676,16 @@ Para um estorno de 500 BRL:
 | `liability:merchant:{merchant_id}:BRL` | `debit` | 500 |
 | `asset:processor-clearing:BRL` | `credit` | 500 |
 
-Cada operação de pagamento aprovado ou estorno cria dois lançamentos de igual
+Para um repasse simulado de 2500 BRL:
+
+| Conta | Lado | Valor |
+| --- | --- | ---: |
+| `liability:merchant:{merchant_id}:BRL` | `debit` | 2500 |
+| `asset:processor-clearing:BRL` | `credit` | 2500 |
+
+Cada pagamento aprovado, estorno ou repasse cria dois lançamentos de igual
 valor. Pagamento recusado não cria lançamentos. A interface de consulta permite
-inspecionar os lançamentos por ID da transação.
+inspecionar os lançamentos pelo ID da transação.
 
 ### Backup e disponibilidade
 
@@ -646,6 +722,7 @@ temporária. Os cenários cobrem:
 - Repetição idempotente de operações e conflito quando o conteúdo diverge.
 - Pagamento recusado sem lançamentos no ledger.
 - Estorno parcial, replay idempotente e bloqueio de valor acima do saldo.
+- Saldo por moeda, repasse idempotente e rejeição de saldo insuficiente.
 - Persistência, isolamento e confirmação de eventos da outbox.
 - Conciliação de linhas correspondentes, divergentes, desconhecidas e duplicadas.
 - Entrega dos assets do painel com cabeçalhos de segurança.
@@ -698,8 +775,9 @@ aviso de simulação por uma alegação de conformidade PCI.
 - A outbox expõe polling e confirmação; não realiza chamadas HTTP externas.
 - O importador de conciliação opera sobre registros normalizados, não interpreta
   arquivos bancários ou padrões CNAB.
-- Não há emissão de payout, split de pagamento, antecipação, cobrança recorrente
-  ou gestão de chargebacks.
+- Repasses são simulados e não transferem fundos. Split de pagamento,
+  antecipação, cobrança recorrente e gestão de chargebacks não estão
+  implementados.
 - Não há microserviços distribuídos, Kafka, Kubernetes, Terraform, observabilidade
   distribuída nem auto-scaling.
 - Não há suite de browser automatizada nem frontend framework.
@@ -712,9 +790,9 @@ Uma evolução segura pode ser feita em incrementos independentes:
 2. Separar módulos de domínio e camadas HTTP, persistência e integração.
 3. Adicionar um dispatcher de webhooks com assinatura HMAC, retries com backoff,
    limites de destino, timeout e DLQ.
-4. Implementar autenticação administrativa real, rotação de chaves e permissões.
-5. Integrar um provedor em ambiente sandbox com adaptador isolado e idempotência
-   de ponta a ponta.
+4. Integrar uma instituição de pagamento em ambiente sandbox para processar
+   repasses; manter adaptador separado e idempotência de ponta a ponta.
+5. Implementar autenticação administrativa real, rotação de chaves e permissões.
 6. Construir importadores de extrato específicos, com arquivos de exemplo e
    tratamento de duplicatas entre importações.
 7. Adicionar testes de concorrência, testes de navegador e verificações de carga.

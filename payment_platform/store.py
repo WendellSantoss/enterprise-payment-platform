@@ -148,6 +148,18 @@ class PaymentStore:
 
                 CREATE INDEX IF NOT EXISTS reconciliation_import_idx
                     ON reconciliation_items(import_id, id);
+
+                CREATE TABLE IF NOT EXISTS payouts (
+                    id TEXT PRIMARY KEY,
+                    merchant_id TEXT NOT NULL REFERENCES merchants(id),
+                    amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
+                    currency TEXT NOT NULL CHECK (length(currency) = 3),
+                    status TEXT NOT NULL CHECK (status IN ('simulated')),
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS payouts_merchant_created_idx
+                    ON payouts(merchant_id, created_at);
                 """
             )
 
@@ -408,9 +420,22 @@ class PaymentStore:
                 FROM ledger_entries AS ledger
                 JOIN refunds ON refunds.id = ledger.transaction_id
                 WHERE ledger.transaction_id = ? AND refunds.merchant_id = ?
+                UNION ALL
+                SELECT ledger.id AS id, ledger.transaction_id, ledger.account, ledger.side,
+                       ledger.amount_minor, ledger.currency, ledger.created_at
+                FROM ledger_entries AS ledger
+                JOIN payouts ON payouts.id = ledger.transaction_id
+                WHERE ledger.transaction_id = ? AND payouts.merchant_id = ?
                 ORDER BY id
                 """,
-                (transaction_id, merchant_id, transaction_id, merchant_id),
+                (
+                    transaction_id,
+                    merchant_id,
+                    transaction_id,
+                    merchant_id,
+                    transaction_id,
+                    merchant_id,
+                ),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -478,6 +503,19 @@ class PaymentStore:
             refund_count = connection.execute(
                 "SELECT COUNT(*) FROM refunds WHERE merchant_id = ?", (merchant_id,)
             ).fetchone()[0]
+            payout_volumes = connection.execute(
+                """
+                SELECT currency, SUM(amount_minor) AS amount_minor
+                FROM payouts
+                WHERE merchant_id = ?
+                GROUP BY currency
+                ORDER BY currency
+                """,
+                (merchant_id,),
+            ).fetchall()
+            payout_count = connection.execute(
+                "SELECT COUNT(*) FROM payouts WHERE merchant_id = ?", (merchant_id,)
+            ).fetchone()[0]
         result = {"created": 0, "paid": 0, "failed": 0}
         for row in counts:
             result[row["status"]] = row["count"]
@@ -487,7 +525,129 @@ class PaymentStore:
             "approved_volume": [dict(row) for row in volumes],
             "refund_count": refund_count,
             "refunded_volume": [dict(row) for row in refund_volumes],
+            "payout_count": payout_count,
+            "payout_volume": [dict(row) for row in payout_volumes],
+            "available_balances": self.get_balances(merchant_id),
         }
+
+    def get_balances(self, merchant_id):
+        account_prefix = f"liability:merchant:{merchant_id}:"
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT currency,
+                       SUM(CASE side WHEN 'credit' THEN amount_minor ELSE -amount_minor END)
+                           AS available_minor
+                FROM ledger_entries
+                WHERE account LIKE ?
+                GROUP BY currency
+                HAVING SUM(
+                    CASE side WHEN 'credit' THEN amount_minor ELSE -amount_minor END
+                ) != 0
+                ORDER BY currency
+                """,
+                (f"{account_prefix}%",),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_payouts(self, merchant_id, limit):
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, amount_minor, currency, status, created_at
+                FROM payouts
+                WHERE merchant_id = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (merchant_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def create_payout(self, payload, idempotency_key, merchant_id):
+        self._validate_idempotency_key(idempotency_key)
+        if not isinstance(payload, dict) or payload.keys() != {
+            "amount_minor",
+            "currency",
+        }:
+            raise ValidationError("Informe somente amount_minor e currency.")
+        amount_minor = payload["amount_minor"]
+        currency = payload["currency"]
+        if type(amount_minor) is not int or amount_minor <= 0:
+            raise ValidationError("amount_minor deve ser um inteiro positivo.")
+        if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+            raise ValidationError("currency deve ter três letras maiúsculas.")
+
+        request_payload = {"amount_minor": amount_minor, "currency": currency}
+        request_hash = _canonical_hash(request_payload)
+        scope = f"payout:{merchant_id}"
+        account = f"liability:merchant:{merchant_id}:{currency}"
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            replay = self._idempotent_response(
+                connection, scope, idempotency_key, request_hash
+            )
+            if replay is not None:
+                return replay
+
+            available = connection.execute(
+                """
+                SELECT COALESCE(SUM(
+                    CASE side WHEN 'credit' THEN amount_minor ELSE -amount_minor END
+                ), 0)
+                FROM ledger_entries
+                WHERE account = ?
+                """,
+                (account,),
+            ).fetchone()[0]
+            if amount_minor > available:
+                raise ConflictError("Saldo disponível insuficiente para o repasse.")
+
+            payout_id = str(uuid.uuid4())
+            created_at = _now()
+            connection.execute(
+                """
+                INSERT INTO payouts (id, merchant_id, amount_minor, currency, status, created_at)
+                VALUES (?, ?, ?, ?, 'simulated', ?)
+                """,
+                (payout_id, merchant_id, amount_minor, currency, created_at),
+            )
+            entries = (
+                (account, "debit", amount_minor),
+                (f"asset:processor-clearing:{currency}", "credit", amount_minor),
+            )
+            connection.executemany(
+                """
+                INSERT INTO ledger_entries
+                    (transaction_id, account, side, amount_minor, currency, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (payout_id, ledger_account, side, value, currency, created_at)
+                    for ledger_account, side, value in entries
+                ],
+            )
+            self._queue_webhook_event(
+                connection,
+                merchant_id,
+                "payout.simulated",
+                {
+                    "payout_id": payout_id,
+                    "amount_minor": amount_minor,
+                    "currency": currency,
+                },
+                created_at,
+            )
+            response = {
+                "id": payout_id,
+                "amount_minor": amount_minor,
+                "currency": currency,
+                "status": "simulated",
+                "created_at": created_at,
+                "ledger_transaction_id": payout_id,
+            }
+            self._save_idempotency(connection, scope, idempotency_key, request_hash, response)
+            return response
 
     def create_refund(self, payment_id, payload, idempotency_key, merchant_id):
         self._validate_idempotency_key(idempotency_key)
