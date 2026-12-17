@@ -20,3 +20,7 @@ class MerchantCreate(BaseModel):
         max_length=255,
         pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
     )
+
+
+class WebhookEndpointCreate(BaseModel):
+    url: str = Field(min_length=8, max_length=500, pattern=r"^https?://[^\s]+$")
