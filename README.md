@@ -16,6 +16,8 @@ cp .env.example .env
 docker compose up --build
 ```
 
+O container do backend aplica as migrations Alembic antes de iniciar a API.
+
 - Dashboard: http://localhost:5173
 - API: http://localhost:8000
 - OpenAPI/Swagger: http://localhost:8000/docs
@@ -36,15 +38,20 @@ Backend full stack:
 ```bash
 cd backend
 pip install -r requirements.txt
+PYTHONPATH=. alembic upgrade head
 PYTHONPATH=. pytest tests -q
 ```
 
-O CI executa testes do backend e build do frontend em cada push/PR.
+O CI executa migrations em PostgreSQL 16, testes do backend e build do frontend em cada push/PR.
+
+## Idempotência de pagamentos
+
+O endpoint `POST /api/v1/checkouts/{checkout_id}/payments` aceita o header opcional `Idempotency-Key` (8 a 128 caracteres). Repetir a mesma solicitação com a mesma chave e lojista retorna o pagamento já criado, sem duplicar lançamentos no ledger. Reutilizar a chave com outro checkout ou resultado retorna HTTP 409. Sem a chave, a proteção existente contra pagar um checkout encerrado continua retornando HTTP 409.
 
 ## Estrutura
 
 ```text
-backend/       API, configuração, modelos SQLAlchemy e schemas
+backend/       API, configuração, modelos SQLAlchemy, Alembic e testes
 frontend/      dashboard React/TypeScript
 database/      notas do modelo relacional
 docs/          arquitetura e segurança
@@ -54,4 +61,4 @@ tests/         testes do MVP original
 
 ## Limitações conhecidas
 
-A aplicação full stack é uma base de sandbox. A chave de API é uma credencial única de demonstração, não há cadastro real de lojistas, idempotência na API nova, worker de webhooks, reembolsos, conciliação, RBAC, rate limiting ou observabilidade. A criação automática do schema é permitida apenas em desenvolvimento. Não implante em produção.
+A aplicação full stack permanece uma base de sandbox. A chave de API é uma credencial única de demonstração, não há cadastro real de lojistas, worker de webhooks, reembolsos, conciliação, RBAC, rate limiting ou observabilidade. A idempotência na API reduz repetições de chamadas, mas ainda requer testes de concorrência e tratamento operacional antes de qualquer uso além do sandbox. Não implante em produção.
