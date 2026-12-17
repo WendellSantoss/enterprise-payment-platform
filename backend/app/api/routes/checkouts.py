@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import secrets
 import uuid
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -9,28 +10,40 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.entities import AuditLog, Checkout, LedgerEntry, Merchant, Payment
-from app.schemas.checkout import CheckoutCreate, PaymentCreate
+from app.schemas.checkout import CheckoutCreate, MerchantCreate, PaymentCreate
 
 router = APIRouter(prefix="/api/v1", tags=["sandbox-payments"])
+admin_router = APIRouter(prefix="/api/v1/admin", tags=["sandbox-admin"])
 
 
-def current_merchant(x_api_key: str = Header(default="")):
-    expected = settings.payment_api_key
-    if not hmac.compare_digest(x_api_key, expected):
-        raise HTTPException(status_code=401, detail="Invalid API key")
-    return hashlib.sha256(expected.encode()).hexdigest()
+def current_merchant(
+    x_api_key: str = Header(default=""),
+    db: Session = Depends(get_db),
+) -> Merchant:
+    if not x_api_key:
+        raise HTTPException(status_code=401, detail="API key required")
 
-
-def merchant_record(db: Session, credential_hash: str) -> Merchant:
+    credential_hash = hashlib.sha256(x_api_key.encode()).hexdigest()
     merchant = (
         db.query(Merchant)
-        .filter(
-            Merchant.credential_hash == credential_hash,
-            Merchant.status == "active",
-        )
+        .filter(Merchant.credential_hash == credential_hash)
         .first()
     )
-    if merchant is None:
+    if merchant is not None:
+        if merchant.status != "active":
+            raise HTTPException(status_code=401, detail="API key is inactive")
+        return merchant
+
+    # Keep a single local demo credential for the included dashboard only.
+    if (
+        settings.environment == "development"
+        and hmac.compare_digest(x_api_key, settings.payment_api_key)
+    ):
+        merchant = db.query(Merchant).filter(Merchant.email == "demo@example.test").first()
+        if merchant is not None:
+            if merchant.status != "active":
+                raise HTTPException(status_code=401, detail="Demo merchant is inactive")
+            return merchant
         merchant = Merchant(
             name="Local Demo Merchant",
             email="demo@example.test",
@@ -38,7 +51,16 @@ def merchant_record(db: Session, credential_hash: str) -> Merchant:
         )
         db.add(merchant)
         db.flush()
-    return merchant
+        return merchant
+
+    raise HTTPException(status_code=401, detail="Invalid API key")
+
+
+def require_admin(
+    x_admin_api_key: str = Header(default="", alias="X-Admin-API-Key"),
+):
+    if not hmac.compare_digest(x_admin_api_key, settings.admin_api_key):
+        raise HTTPException(status_code=401, detail="Invalid admin API key")
 
 
 def payment_response(payment: Payment, replayed: bool = False) -> dict:
@@ -51,13 +73,67 @@ def payment_response(payment: Payment, replayed: bool = False) -> dict:
     }
 
 
+@admin_router.post("/merchants", status_code=201, dependencies=[Depends(require_admin)])
+def create_merchant(payload: MerchantCreate, db: Session = Depends(get_db)):
+    existing = db.query(Merchant).filter(Merchant.email == payload.email).first()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="Merchant email already exists")
+
+    api_key = "ep_test_" + secrets.token_urlsafe(32)
+    merchant = Merchant(
+        name=payload.name,
+        email=payload.email,
+        credential_hash=hashlib.sha256(api_key.encode()).hexdigest(),
+        status="active",
+    )
+    db.add(merchant)
+    db.flush()
+    db.add(
+        AuditLog(
+            merchant_id=merchant.id,
+            actor="admin-api-key",
+            action="merchant.created",
+            resource_type="merchant",
+            resource_id=str(merchant.id),
+            metadata_json="{}",
+        )
+    )
+    db.commit()
+    return {
+        "id": merchant.id,
+        "name": merchant.name,
+        "email": merchant.email,
+        "api_key": api_key,
+        "key_notice": "Copy this key now. It will not be returned again.",
+    }
+
+
+@admin_router.post("/merchants/{merchant_id}/disable", dependencies=[Depends(require_admin)])
+def disable_merchant(merchant_id: int, db: Session = Depends(get_db)):
+    merchant = db.query(Merchant).filter(Merchant.id == merchant_id).first()
+    if merchant is None:
+        raise HTTPException(status_code=404, detail="Merchant not found")
+    merchant.status = "inactive"
+    db.add(
+        AuditLog(
+            merchant_id=merchant.id,
+            actor="admin-api-key",
+            action="merchant.disabled",
+            resource_type="merchant",
+            resource_id=str(merchant.id),
+            metadata_json="{}",
+        )
+    )
+    db.commit()
+    return {"id": merchant.id, "status": merchant.status}
+
+
 @router.post("/checkouts", status_code=201)
 def create_checkout(
     payload: CheckoutCreate,
     db: Session = Depends(get_db),
-    credential: str = Depends(current_merchant),
+    merchant: Merchant = Depends(current_merchant),
 ):
-    merchant = merchant_record(db, credential)
     item = Checkout(
         public_id=str(uuid.uuid4()),
         merchant_id=merchant.id,
@@ -90,9 +166,8 @@ def create_checkout(
 @router.get("/checkouts")
 def list_checkouts(
     db: Session = Depends(get_db),
-    credential: str = Depends(current_merchant),
+    merchant: Merchant = Depends(current_merchant),
 ):
-    merchant = merchant_record(db, credential)
     return [
         {
             "id": item.public_id,
@@ -117,7 +192,7 @@ def simulate_payment(
     checkout_id: str,
     payload: PaymentCreate,
     db: Session = Depends(get_db),
-    credential: str = Depends(current_merchant),
+    merchant: Merchant = Depends(current_merchant),
     idempotency_key: str | None = Header(
         default=None,
         alias="Idempotency-Key",
@@ -125,8 +200,6 @@ def simulate_payment(
         max_length=128,
     ),
 ):
-    merchant = merchant_record(db, credential)
-
     if idempotency_key:
         previous = (
             db.query(Payment)
