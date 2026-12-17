@@ -8,7 +8,7 @@ describe("formatarMoeda", () => {
   });
 
   it("respeita a moeda informada", () => {
-    expect(formatarMoeda(1000, "USD")).toContain("10.00");
+    expect(formatarMoeda(1000, "USD")).toContain("10,00");
   });
 
   it("formata valor zero", () => {
