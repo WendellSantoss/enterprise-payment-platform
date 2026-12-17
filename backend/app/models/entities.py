@@ -10,7 +10,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 
@@ -68,7 +68,7 @@ class Payment(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
-    checkout = __import__("sqlalchemy").orm.relationship("Checkout")
+    checkout: Mapped["Checkout"] = relationship("Checkout")
     __table_args__ = (
         UniqueConstraint("merchant_id", "idempotency_key", name="uq_payment_merchant_idempotency"),
     )
