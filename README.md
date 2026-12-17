@@ -1,98 +1,57 @@
-# Enterprise Payment Platform (MVP)
+# Enterprise Payment Platform
 
-MVP executável de uma API de pagamentos com lojistas, autenticação por chaves,
-checkout, processamento **simulado**, idempotência persistida e ledger de partidas
-dobradas. O projeto usa somente a biblioteca padrão do Python e SQLite.
+Repositório com duas implementações independentes para fins educacionais:
 
-> **Limite importante:** este projeto não processa pagamentos reais, não recebe
-> dados de cartão e não é certificado PCI-DSS. Não envie PAN, CVV ou outros dados
-> de cartão para a API. Os resultados `approved` e `declined` são apenas cenários
-> de simulação.
+- **MVP original**: API Python/SQLite em `payment_platform/`, com autenticação de lojistas, idempotência e ledger.
+- **Aplicação full stack**: FastAPI + SQLAlchemy + PostgreSQL em `backend/` e dashboard React + TypeScript em `frontend/`.
 
-## Requisitos e execução
+> **Sandbox:** nenhum componente processa pagamentos reais, integra adquirentes ou recebe dados de cartão. Não envie PAN/CVV. Os estados de pagamento são simulados.
 
-- Python 3.10+
+## Subir a aplicação full stack
+
+Requer Docker e Docker Compose.
 
 ```bash
-export PAYMENT_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-python -m payment_platform
+cp .env.example .env
+docker compose up --build
 ```
 
-Por padrão a API escuta em `http://127.0.0.1:8080` e cria `payments.sqlite3` no
-diretório atual. Configure `PAYMENT_API_HOST`, `PAYMENT_API_PORT` e
-`PAYMENT_DATABASE` para alterar host, porta e caminho do banco. `PAYMENT_ADMIN_TOKEN`
-é obrigatório para criar lojistas; mantenha-o em um gerenciador de segredos fora
-de ambientes locais.
+- Dashboard: http://localhost:5173
+- API: http://localhost:8000
+- OpenAPI/Swagger: http://localhost:8000/docs
+- Health: http://localhost:8000/health
 
-## API
-
-Valores monetários são inteiros em unidades mínimas (por exemplo, `1099` = R$ 10,99).
-As rotas de lojista exigem `Authorization: Bearer <api_key>`. Toda operação de
-pagamento `POST` exige o header `Idempotency-Key` (1–128 caracteres).
-
-### Provisionar lojista (administrador)
-
-```bash
-curl -sS http://127.0.0.1:8080/v1/merchants \
-  -H 'Authorization: Bearer SEU_PAYMENT_ADMIN_TOKEN' \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Loja Exemplo"}'
-```
-
-A resposta contém `api_key` uma única vez. Guarde-a com segurança; o banco
-armazena somente o hash SHA-256. A chave `ep_test_...` identifica credenciais
-de ambiente de teste, não uma credencial de adquirente.
-
-### Criar checkout
-
-```bash
-curl -sS http://127.0.0.1:8080/v1/checkouts \
-  -H 'Authorization: Bearer SUA_API_KEY' \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: pedido-123' \
-  -d '{"amount_minor":1099,"currency":"BRL","description":"Pedido 123"}'
-```
-
-### Simular pagamento
-
-Use o `id` retornado na criação. `outcome` aceita `approved` ou `declined`.
-
-```bash
-curl -sS http://127.0.0.1:8080/v1/checkouts/CHECKOUT_ID/payments \
-  -H 'Authorization: Bearer SUA_API_KEY' \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: pagamento-123' \
-  -d '{"outcome":"approved"}'
-```
-
-### Consultar checkout e ledger
-
-```text
-GET /v1/merchants/me
-GET /v1/checkouts/{checkout_id}
-GET /v1/ledger/{payment_id}
-GET /health
-```
-
-Um pagamento aprovado grava atomicamente dois lançamentos de igual valor:
-`debit` em `asset:processor-clearing:{currency}` e `credit` em
-`liability:merchant:{merchant_id}:{currency}`. Pagamentos recusados não geram
-lançamentos. Uma chave de idempotência repetida com o mesmo conteúdo devolve a
-resposta original; reutilizá-la com outro conteúdo retorna `409`.
-Todas as consultas e operações são isoladas por lojista; credenciais ausentes
-ou inválidas são rejeitadas.
+A chave padrão `dev-sandbox-key` é exclusivamente local. Configure uma chave própria em `.env`; não publique segredos nem use essa configuração em produção.
 
 ## Testes
+
+MVP legado:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-## Escopo do MVP
+Backend full stack:
 
-Inclui API HTTP, provisionamento administrativo de lojistas, chaves de API
-armazenadas como hash, isolamento entre lojistas, persistência SQLite, checkout,
-uma tentativa simulada por checkout, idempotência e ledger balanceado. Ainda não
-inclui integrações com adquirentes, entrega de webhooks, captura ou estorno,
-reconciliação, payout, conformidade PCI-DSS, alta disponibilidade nem deploy em
-nuvem.
+```bash
+cd backend
+pip install -r requirements.txt
+PYTHONPATH=. pytest tests -q
+```
+
+O CI executa testes do backend e build do frontend em cada push/PR.
+
+## Estrutura
+
+```text
+backend/       API, configuração, modelos SQLAlchemy e schemas
+frontend/      dashboard React/TypeScript
+database/      notas do modelo relacional
+docs/          arquitetura e segurança
+payment_platform/ MVP original preservado
+tests/         testes do MVP original
+```
+
+## Limitações conhecidas
+
+A aplicação full stack é uma base de sandbox. A chave de API é uma credencial única de demonstração, não há cadastro real de lojistas, idempotência na API nova, worker de webhooks, reembolsos, conciliação, RBAC, rate limiting ou observabilidade. A criação automática do schema é permitida apenas em desenvolvimento. Não implante em produção.
