@@ -24,6 +24,7 @@ flowchart TD
 - `app/db/`: conexão, sessão e metadados do banco.
 - `app/models/`: entidades persistidas.
 - `app/schemas/`: validação de entrada e saída.
+- `app/services/`: serviços de domínio, como registro de eventos na caixa de saída.
 - `alembic/`: histórico de migrações.
 - `tests/`: testes da API e integração com o banco.
 
