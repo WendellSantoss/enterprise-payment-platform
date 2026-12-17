@@ -1,11 +1,12 @@
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, inspect
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.core.config import settings
+from app.db.session import engine as configured_engine
 from app.models.entities import LedgerEntry, Payment
 
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -62,3 +63,10 @@ def test_checkout_cannot_be_paid_twice():
     url = f"/api/v1/checkouts/{checkout['id']}/payments"
     assert client.post(url, headers=HEADERS, json={"outcome": "approved"}).status_code == 200
     assert client.post(url, headers=HEADERS, json={"outcome": "approved"}).status_code == 409
+
+
+def test_configured_database_accepts_full_schema():
+    Base.metadata.create_all(configured_engine)
+    tables = set(inspect(configured_engine).get_table_names())
+    assert {"merchants", "customers", "checkouts", "payments", "ledger_entries", "webhook_endpoints", "webhook_deliveries", "audit_logs"} <= tables
+    Base.metadata.drop_all(configured_engine)
