@@ -24,6 +24,30 @@ diretório atual. Configure `PAYMENT_API_HOST`, `PAYMENT_API_PORT` e
 é obrigatório para criar lojistas; mantenha-o em um gerenciador de segredos fora
 de ambientes locais.
 
+## Front-end do lojista
+
+Abra `http://127.0.0.1:8080/dashboard` para acessar o painel web. A interface
+permite autenticar com a chave de API de teste, consultar métricas, criar
+checkouts, simular aprovação/recusa e inspecionar lançamentos do ledger. A chave
+fica em `sessionStorage` durante a sessão do navegador; o servidor entrega os
+assets locais sem dependências de CDN.
+
+## Banco de dados
+
+SQLite é inicializado automaticamente pelo backend. O arquivo configurado em
+`PAYMENT_DATABASE` contém lojistas, checkouts, tentativas de pagamento, chaves de
+idempotência e lançamentos contábeis. Para persistir dados entre reinicializações,
+aponte a variável para um caminho durável, por exemplo:
+
+```bash
+mkdir -p "$HOME/.local/share/enterprise-payments"
+export PAYMENT_DATABASE="$HOME/.local/share/enterprise-payments/payments.sqlite3"
+```
+
+Garanta que o diretório exista e seja acessível pelo processo da API. SQLite é
+adequado para desenvolvimento e demonstração; esta configuração não oferece
+replicação nem alta disponibilidade.
+
 ## API
 
 Valores monetários são inteiros em unidades mínimas (por exemplo, `1099` = R$ 10,99).
@@ -90,9 +114,9 @@ python -m unittest discover -s tests -v
 
 ## Escopo do MVP
 
-Inclui API HTTP, provisionamento administrativo de lojistas, chaves de API
-armazenadas como hash, isolamento entre lojistas, persistência SQLite, checkout,
-uma tentativa simulada por checkout, idempotência e ledger balanceado. Ainda não
-inclui integrações com adquirentes, entrega de webhooks, captura ou estorno,
-reconciliação, payout, conformidade PCI-DSS, alta disponibilidade nem deploy em
-nuvem.
+Inclui API HTTP, painel web, provisionamento administrativo de lojistas, chaves
+de API armazenadas como hash, isolamento entre lojistas, persistência SQLite,
+checkout, uma tentativa simulada por checkout, idempotência e ledger balanceado.
+Ainda não inclui integrações com adquirentes, entrega de webhooks, captura ou
+estorno, reconciliação, payout, conformidade PCI-DSS, alta disponibilidade nem
+deploy em nuvem.

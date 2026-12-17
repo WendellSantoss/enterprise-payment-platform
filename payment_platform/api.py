@@ -1,13 +1,16 @@
 import json
 import hmac
+import mimetypes
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from .store import PaymentError, PaymentStore, UnauthorizedError, ValidationError
 
 
 MAX_BODY_BYTES = 16_384
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 
 def make_handler(store, admin_token=None):
@@ -23,6 +26,22 @@ def make_handler(store, admin_token=None):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_frontend_file(self, filename):
+            body = (FRONTEND_DIR / filename).read_bytes()
+            content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; connect-src 'self'; style-src 'self'; "
+                "script-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+            )
             self.end_headers()
             self.wfile.write(body)
 
@@ -60,13 +79,41 @@ def make_handler(store, admin_token=None):
                 raise UnauthorizedError("Credencial administrativa inválida.")
 
         def do_GET(self):
-            path = urlparse(self.path).path.rstrip("/") or "/"
+            parsed_url = urlparse(self.path)
+            path = parsed_url.path.rstrip("/") or "/"
             try:
+                frontend_files = {
+                    "/": "index.html",
+                    "/dashboard": "index.html",
+                    "/assets/app.js": "app.js",
+                    "/assets/styles.css": "styles.css",
+                }
+                if path in frontend_files:
+                    return self._send_frontend_file(frontend_files[path])
                 if path == "/health":
                     return self._send_json(200, {"status": "ok"})
                 parts = path.split("/")
                 if path == "/v1/merchants/me":
                     return self._send_json(200, self._merchant())
+                if path == "/v1/dashboard":
+                    merchant = self._merchant()
+                    return self._send_json(
+                        200, store.get_dashboard_summary(merchant["id"])
+                    )
+                if path == "/v1/checkouts":
+                    merchant = self._merchant()
+                    query = parse_qs(parsed_url.query)
+                    limit_value = query.get("limit", ["25"])[0]
+                    try:
+                        limit = int(limit_value)
+                    except ValueError as exc:
+                        raise ValidationError("limit deve ser um inteiro entre 1 e 100.") from exc
+                    if not 1 <= limit <= 100:
+                        raise ValidationError("limit deve ser um inteiro entre 1 e 100.")
+                    return self._send_json(
+                        200,
+                        {"checkouts": store.list_checkouts(merchant["id"], limit)},
+                    )
                 if len(parts) == 4 and parts[1:3] == ["v1", "checkouts"]:
                     merchant = self._merchant()
                     return self._send_json(
