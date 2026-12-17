@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes.checkouts import router as checkouts_router
 from app.api.routes.health import router as health_router
 from app.api.routes.lojistas import router as merchants_router
+from app.api.routes.webhooks import router as webhooks_router
 from app.core.config import settings
 
 app = FastAPI(
@@ -26,6 +27,7 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(checkouts_router)
 app.include_router(merchants_router)
+app.include_router(webhooks_router)
 
 
 @app.get("/")
