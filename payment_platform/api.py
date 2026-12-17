@@ -100,6 +100,20 @@ def make_handler(store, admin_token=None):
                     return self._send_json(
                         200, store.get_dashboard_summary(merchant["id"])
                     )
+                if path == "/v1/webhooks/events":
+                    merchant = self._merchant()
+                    query = parse_qs(parsed_url.query)
+                    limit_value = query.get("limit", ["50"])[0]
+                    try:
+                        limit = int(limit_value)
+                    except ValueError as exc:
+                        raise ValidationError("limit deve ser um inteiro entre 1 e 100.") from exc
+                    if not 1 <= limit <= 100:
+                        raise ValidationError("limit deve ser um inteiro entre 1 e 100.")
+                    return self._send_json(
+                        200,
+                        {"events": store.list_webhook_events(merchant["id"], limit)},
+                    )
                 if path == "/v1/checkouts":
                     merchant = self._merchant()
                     query = parse_qs(parsed_url.query)
@@ -118,6 +132,15 @@ def make_handler(store, admin_token=None):
                     merchant = self._merchant()
                     return self._send_json(
                         200, store.get_checkout(parts[3], merchant["id"])
+                    )
+                if (
+                    len(parts) == 5
+                    and parts[1:4] == ["v1", "reconciliation", "imports"]
+                ):
+                    merchant = self._merchant()
+                    return self._send_json(
+                        200,
+                        store.get_reconciliation_import(parts[4], merchant["id"]),
                     )
                 if len(parts) == 4 and parts[1:3] == ["v1", "ledger"]:
                     merchant = self._merchant()
@@ -149,8 +172,36 @@ def make_handler(store, admin_token=None):
                         payload, idempotency_key, merchant["id"]
                     )
                     return self._send_json(201, result)
+                if path == "/v1/reconciliation/import":
+                    merchant = self._merchant()
+                    result = store.import_reconciliation(
+                        payload, idempotency_key, merchant["id"]
+                    )
+                    return self._send_json(201, result)
 
                 parts = path.split("/")
+                if (
+                    len(parts) == 5
+                    and parts[1:3] == ["v1", "payments"]
+                    and parts[4] == "refunds"
+                ):
+                    merchant = self._merchant()
+                    result = store.create_refund(
+                        parts[3], payload, idempotency_key, merchant["id"]
+                    )
+                    return self._send_json(201, result)
+                if (
+                    len(parts) == 6
+                    and parts[1:4] == ["v1", "webhooks", "events"]
+                    and parts[5] == "ack"
+                ):
+                    merchant = self._merchant()
+                    if payload:
+                        raise ValidationError("O corpo da confirmação deve ser um objeto vazio.")
+                    return self._send_json(
+                        200,
+                        store.acknowledge_webhook_event(parts[4], merchant["id"]),
+                    )
                 if (
                     len(parts) == 5
                     and parts[1:3] == ["v1", "checkouts"]
