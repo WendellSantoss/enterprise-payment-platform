@@ -19,6 +19,9 @@ As credenciais padrão são destinadas somente ao ambiente local de demonstraç�
 | POST | `/api/v1/checkouts` | Criar checkout | Lojista |
 | GET | `/api/v1/checkouts` | Listar checkouts do lojista | Lojista |
 | POST | `/api/v1/checkouts/{checkout_id}/payments` | Simular pagamento | Lojista |
+| POST | `/api/v1/webhooks/endpoints` | Cadastrar destino de eventos | Lojista |
+| GET | `/api/v1/webhooks/endpoints` | Listar destinos cadastrados | Lojista |
+| GET | `/api/v1/webhooks/deliveries` | Consultar eventos na fila de saída | Lojista |
 
 ## Criar checkout
 
@@ -56,5 +59,9 @@ Para repetir uma chamada sem duplicar o pagamento, envie `Idempotency-Key` com u
 - `404`: checkout ou lojista não encontrado.
 - `409`: conflito de estado ou chave de idempotência reutilizada.
 - `422`: dados de entrada inválidos.
+
+## Eventos de webhook em modo de demonstração
+
+Ao criar um checkout ou simular um pagamento, a API registra um evento pendente para cada destino habilitado do lojista. Os eventos ficam armazenados para consulta em `GET /api/v1/webhooks/deliveries`. Esta versão implementa somente a caixa de saída (outbox): não realiza chamadas HTTP para os destinos, não possui trabalhador de entrega e não faz retentativas automáticas. O segredo é emitido uma única vez e armazenado como hash; a assinatura HMAC será utilizada quando o mecanismo de entrega for implementado.
 
 Esta API não é uma integração de pagamentos reais e não deve receber dados de cartão.
