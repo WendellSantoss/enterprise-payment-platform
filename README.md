@@ -42,6 +42,7 @@ O backend aplica as migrações Alembic antes de iniciar. As chaves padrão `dev
 - Idempotência opcional por meio do cabeçalho `Idempotency-Key`.
 - Lançamentos de débito e crédito para pagamentos aprovados.
 - Registro de auditoria.
+- Cadastro de destinos de webhook e registro de eventos pendentes em uma caixa de saída (outbox), sem envio HTTP automático.
 - Painel web com indicadores e atividade recente.
 
 ## Organização do repositório
@@ -113,4 +114,4 @@ O endpoint `POST /api/v1/checkouts/{checkout_id}/payments` aceita o cabeçalho o
 
 ## Limitações conhecidas
 
-A aplicação permanece um ambiente de demonstração. A chave administrativa é compartilhada e não representa autenticação administrativa de produção. Ainda faltam controle de acesso por papéis, rotação avançada de chaves, execução automática de webhooks, reembolsos, conciliação, limitação de requisições, observabilidade e testes de concorrência. Não implante em produção.
+A aplicação permanece um ambiente de demonstração. A chave administrativa é compartilhada e não representa autenticação administrativa de produção. Ainda faltam controle de acesso por papéis, rotação avançada de chaves, execução automática e assinatura HMAC de webhooks, reembolsos, conciliação, limitação de requisições, observabilidade e testes de concorrência. Não implante em produção.
