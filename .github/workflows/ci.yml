@@ -28,6 +28,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r backend/requirements.txt
+      - name: Apply database migrations
+        run: PYTHONPATH=backend alembic -c backend/alembic.ini upgrade head
+        env:
+          DATABASE_URL: postgresql+psycopg://payments:payments@localhost:5432/payments
+          ENVIRONMENT: test
       - run: PYTHONPATH=backend pytest backend/tests -q
         env:
           DATABASE_URL: postgresql+psycopg://payments:payments@localhost:5432/payments
