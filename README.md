@@ -1,33 +1,83 @@
-# Enterprise Payment Platform
+# Plataforma de Pagamentos Corporativos
 
-Repositório com duas implementações independentes para fins educacionais:
+Projeto educacional de engenharia de software que reúne um MVP original em Python/SQLite e uma aplicação full stack com API, interface web e PostgreSQL.
 
-- **MVP original**: API Python/SQLite em `payment_platform/`, com autenticação de lojistas, idempotência e ledger.
-- **Aplicação full stack**: FastAPI + SQLAlchemy + PostgreSQL em `backend/` e dashboard React + TypeScript em `frontend/`.
+> **Ambiente de demonstração:** nenhum pagamento real é processado. A aplicação não se conecta a adquirentes e não recebe nem armazena dados de cartão. Não informe PAN ou CVV.
 
-> **Sandbox:** nenhum componente processa pagamentos reais, integra adquirentes ou recebe dados de cartão. Não envie PAN/CVV. Os estados de pagamento são simulados.
+## Tecnologias
 
-## Subir a aplicação full stack
+| Camada | Tecnologias |
+|---|---|
+| Backend | Python 3.12, FastAPI, Pydantic, SQLAlchemy |
+| Banco de dados | PostgreSQL 16, Alembic |
+| Frontend | React, TypeScript, Vite |
+| Infraestrutura local | Docker, Docker Compose |
+| Qualidade | Pytest, Vitest, GitHub Actions |
 
-Requer Docker e Docker Compose.
+## Executar localmente
+
+Requisitos: Docker e Docker Compose.
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
 
-O container do backend aplica as migrations Alembic antes de iniciar a API.
+Endereços locais:
 
-- Dashboard: http://localhost:5173
+- Interface web: http://localhost:5173
 - API: http://localhost:8000
-- OpenAPI/Swagger: http://localhost:8000/docs
-- Health: http://localhost:8000/health
+- Documentação interativa: http://localhost:8000/docs
+- Verificação de saúde: http://localhost:8000/health
 
-A chave padrão `dev-sandbox-key` é exclusivamente local. Ela cria/acessa somente o lojista de demonstração no ambiente development. O painel administrativo de sandbox usa `dev-admin-key` por padrão para provisionar lojistas e emitir chaves individuais. Configure ambas em `.env`; não publique segredos nem use essas configurações em produção.
+O backend aplica as migrações Alembic antes de iniciar. As chaves padrão `dev-sandbox-key` e `dev-admin-key` são públicas e destinadas exclusivamente ao ambiente local. Substitua-as no arquivo `.env` e nunca publique credenciais.
 
-## Testes
+## Funcionalidades disponíveis
 
-MVP legado:
+- Cadastro administrativo de lojistas com emissão de chave de sandbox.
+- Desativação de credenciais de lojistas.
+- Isolamento de checkouts por lojista.
+- Criação e consulta de checkouts.
+- Simulação de pagamentos aprovados e recusados.
+- Idempotência opcional por meio do cabeçalho `Idempotency-Key`.
+- Lançamentos de débito e crédito para pagamentos aprovados.
+- Registro de auditoria.
+- Painel web com indicadores e atividade recente.
+
+## Organização do repositório
+
+```text
+.
+├── backend/
+│   ├── alembic/                 # Migrações do banco
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── dependencies.py  # Autenticação e dependências
+│   │   │   └── routes/          # Rotas por domínio
+│   │   ├── core/                # Configurações
+│   │   ├── db/                  # Conexão e sessão
+│   │   ├── models/              # Entidades SQLAlchemy
+│   │   └── schemas/             # Validação de dados
+│   ├── tests/                   # Testes da API
+│   └── Dockerfile
+├── frontend/
+│   └── src/
+│       ├── components/          # Componentes reutilizáveis
+│       ├── pages/               # Páginas da aplicação
+│       ├── services/            # Comunicação com a API
+│       ├── types/               # Tipos TypeScript
+│       └── utils/               # Funções utilitárias
+├── database/                    # Documentação do banco
+├── docs/                        # Arquitetura e segurança
+├── payment_platform/            # MVP original preservado
+├── tests/                       # Testes do MVP original
+├── .github/workflows/           # Integração contínua
+└── docker-compose.yml
+```
+
+## Testes e validações
+
+MVP original:
 
 ```bash
 python -m unittest discover -s tests -v
@@ -42,27 +92,25 @@ PYTHONPATH=. alembic upgrade head
 PYTHONPATH=. pytest tests -q
 ```
 
-O CI executa migrations em PostgreSQL 16, testes do backend e build do frontend em cada push/PR.
+Frontend:
 
-## Lojistas e credenciais
-
-O endpoint administrativo `POST /api/v1/admin/merchants` cria um lojista e retorna uma chave `ep_test_...` uma única vez. Envie-a no header `X-API-Key` para criar e consultar checkouts isolados por lojista. O endpoint `POST /api/v1/admin/merchants/{id}/disable` revoga o acesso desativando o lojista. Ambos exigem `X-Admin-API-Key`. As chaves de lojista são armazenadas como hashes SHA-256, nunca em texto puro.
-
-## Idempotência de pagamentos
-
-O endpoint `POST /api/v1/checkouts/{checkout_id}/payments` aceita o header opcional `Idempotency-Key` (8 a 128 caracteres). Repetir a mesma solicitação com a mesma chave e lojista retorna o pagamento já criado, sem duplicar lançamentos no ledger. Reutilizar a chave com outro checkout ou resultado retorna HTTP 409. Sem a chave, a proteção existente contra pagar um checkout encerrado continua retornando HTTP 409.
-
-## Estrutura
-
-```text
-backend/       API, configuração, modelos SQLAlchemy, Alembic e testes
-frontend/      dashboard React/TypeScript
-database/      notas do modelo relacional
-docs/          arquitetura e segurança
-payment_platform/ MVP original preservado
-tests/         testes do MVP original
+```bash
+cd frontend
+npm install
+npm test
+npm run build
 ```
+
+A integração contínua executa as migrações em PostgreSQL 16, os testes automatizados do backend, os testes do frontend e a compilação de produção.
+
+## Credenciais e lojistas
+
+O endpoint administrativo `POST /api/v1/admin/merchants` cria um lojista e retorna uma chave `ep_test_...` uma única vez. A chave deve ser enviada no cabeçalho `X-API-Key`. O endpoint `POST /api/v1/admin/merchants/{id}/disable` desativa a credencial. Ambos exigem `X-Admin-API-Key`.
+
+## Idempotência
+
+O endpoint `POST /api/v1/checkouts/{checkout_id}/payments` aceita o cabeçalho opcional `Idempotency-Key`, com 8 a 128 caracteres. Repetir a mesma solicitação com a mesma chave e lojista retorna o pagamento original. Reutilizar a chave com outro checkout ou resultado retorna HTTP 409.
 
 ## Limitações conhecidas
 
-A aplicação full stack permanece uma base de sandbox. O provisionamento de lojistas e as chaves individuais são demonstrativos e dependem de uma única chave administrativa compartilhada; não há RBAC, rotação granular de chaves, worker de webhooks, reembolsos, conciliação, rate limiting ou observabilidade. A idempotência na API reduz repetições de chamadas, mas ainda requer testes de concorrência e tratamento operacional antes de qualquer uso além do sandbox. Não implante em produção.
+A aplicação permanece um ambiente de demonstração. A chave administrativa é compartilhada e não representa autenticação administrativa de produção. Ainda faltam controle de acesso por papéis, rotação avançada de chaves, execução automática de webhooks, reembolsos, conciliação, limitação de requisições, observabilidade e testes de concorrência. Não implante em produção.
