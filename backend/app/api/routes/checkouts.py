@@ -6,31 +6,11 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import lojista_autenticado
 from app.db.session import get_db
-from app.models.entities import AuditLog, Checkout, LedgerEntry, Merchant, Payment, WebhookDelivery, WebhookEndpoint
+from app.models.entities import AuditLog, Checkout, LedgerEntry, Merchant, Payment
+from app.services.webhooks import registrar_evento_webhook
 from app.schemas.checkout import CheckoutCreate, PaymentCreate
 
 router = APIRouter(prefix="/api/v1", tags=["Checkouts e pagamentos"])
-
-
-def registrar_evento_webhook(db: Session, lojista_id: int, tipo: str, dados: dict) -> None:
-    destinos = (
-        db.query(WebhookEndpoint)
-        .filter(
-            WebhookEndpoint.merchant_id == lojista_id,
-            WebhookEndpoint.enabled.is_(True),
-        )
-        .all()
-    )
-    for destino in destinos:
-        db.add(
-            WebhookDelivery(
-                endpoint_id=destino.id,
-                event_type=tipo,
-                payload=json.dumps(dados, ensure_ascii=False),
-                status="pending",
-                attempts=0,
-            )
-        )
 
 
 def resposta_pagamento(pagamento: Payment, repeticao: bool = False) -> dict:
