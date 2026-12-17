@@ -1,14 +1,15 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.core.config import settings
+from app.api.routes.checkouts import router as checkouts_router
 from app.api.routes.health import router as health_router
-from app.api.routes.checkouts import admin_router, router as checkouts_router
+from app.api.routes.lojistas import router as merchants_router
+from app.core.config import settings
 
 app = FastAPI(
-    title=settings.app_name,
-    version="2.3.0",
-    description="Payment sandbox; all payment outcomes are simulated.",
+    title="Plataforma de Pagamentos Corporativos",
+    version="2.4.0",
+    description="Ambiente de demonstração. Todos os pagamentos são simulados.",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -24,14 +25,14 @@ app.add_middleware(
 )
 app.include_router(health_router)
 app.include_router(checkouts_router)
-app.include_router(admin_router)
+app.include_router(merchants_router)
 
 
 @app.get("/")
-def root():
+def inicio():
     return {
         "name": settings.app_name,
-        "version": "2.3.0",
+        "version": "2.4.0",
         "docs": "/docs",
         "mode": "sandbox",
     }
