@@ -15,10 +15,19 @@ class PaymentApiTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         store = PaymentStore(Path(self.temp_dir.name) / "test.sqlite3")
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store))
+        self.server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), make_handler(store, admin_token="admin-secret")
+        )
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.base_url = f"http://127.0.0.1:{self.server.server_port}"
+        _, merchant = self.request(
+            "POST",
+            "/v1/merchants",
+            {"name": "Loja de teste"},
+            token="admin-secret",
+        )
+        self.api_key = merchant["api_key"]
 
     def tearDown(self):
         self.server.shutdown()
@@ -26,13 +35,15 @@ class PaymentApiTests(unittest.TestCase):
         self.thread.join()
         self.temp_dir.cleanup()
 
-    def request(self, method, path, payload=None, key=None):
+    def request(self, method, path, payload=None, key=None, token=None, use_auth=True):
         data = None if payload is None else json.dumps(payload).encode()
         headers = {}
         if data is not None:
             headers["Content-Type"] = "application/json"
         if key is not None:
             headers["Idempotency-Key"] = key
+        if use_auth:
+            headers["Authorization"] = f"Bearer {token or getattr(self, 'api_key', '')}"
         request = Request(self.base_url + path, data=data, headers=headers, method=method)
         try:
             response = urlopen(request)
@@ -45,7 +56,6 @@ class PaymentApiTests(unittest.TestCase):
             "POST",
             "/v1/checkouts",
             {
-                "merchant_id": "merchant-1",
                 "amount_minor": 1250,
                 "currency": "BRL",
                 "description": "Pedido de teste",
@@ -83,7 +93,6 @@ class PaymentApiTests(unittest.TestCase):
 
     def test_idempotent_replay_and_key_payload_conflict(self):
         payload = {
-            "merchant_id": "merchant-1",
             "amount_minor": 2500,
             "currency": "BRL",
         }
@@ -105,7 +114,6 @@ class PaymentApiTests(unittest.TestCase):
             "POST",
             "/v1/checkouts",
             {
-                "merchant_id": "merchant-1",
                 "amount_minor": 500,
                 "currency": "BRL",
             },
@@ -129,7 +137,6 @@ class PaymentApiTests(unittest.TestCase):
             "POST",
             "/v1/checkouts",
             {
-                "merchant_id": "merchant-1",
                 "amount_minor": 1.5,
                 "currency": "BRL",
             },
@@ -141,7 +148,6 @@ class PaymentApiTests(unittest.TestCase):
             "POST",
             "/v1/checkouts",
             {
-                "merchant_id": "merchant-1",
                 "amount_minor": 1.5,
                 "currency": "BRL",
             },
@@ -149,6 +155,47 @@ class PaymentApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 400)
         self.assertIn("inteiro positivo", body["error"])
+
+    def test_api_key_is_required_and_checkout_data_is_merchant_scoped(self):
+        status, body = self.request(
+            "POST",
+            "/v1/checkouts",
+            {"amount_minor": 100, "currency": "BRL"},
+            "no-auth",
+            use_auth=False,
+        )
+        self.assertEqual(status, 401)
+        self.assertIn("Bearer", body["error"])
+
+        _, checkout = self.request(
+            "POST",
+            "/v1/checkouts",
+            {"amount_minor": 100, "currency": "BRL"},
+            "merchant-one",
+        )
+        _, second_merchant = self.request(
+            "POST",
+            "/v1/merchants",
+            {"name": "Outra loja"},
+            token="admin-secret",
+        )
+        status, body = self.request(
+            "GET",
+            f"/v1/checkouts/{checkout['id']}",
+            token=second_merchant["api_key"],
+        )
+        self.assertEqual(status, 404)
+        self.assertIn("não encontrado", body["error"])
+
+    def test_admin_credential_is_required_to_create_merchants(self):
+        status, body = self.request(
+            "POST",
+            "/v1/merchants",
+            {"name": "Sem autorização"},
+            use_auth=False,
+        )
+        self.assertEqual(status, 401)
+        self.assertIn("Bearer", body["error"])
 
 
 if __name__ == "__main__":

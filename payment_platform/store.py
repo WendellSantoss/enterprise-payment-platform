@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import secrets
 import sqlite3
 import uuid
 from datetime import datetime, timezone
@@ -20,6 +21,10 @@ class NotFoundError(PaymentError):
 
 class ConflictError(PaymentError):
     status_code = 409
+
+
+class UnauthorizedError(PaymentError):
+    status_code = 401
 
 
 def _now():
@@ -47,9 +52,16 @@ class PaymentStore:
         with self._connect() as connection:
             connection.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS merchants (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    api_key_hash TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS checkouts (
                     id TEXT PRIMARY KEY,
-                    merchant_id TEXT NOT NULL,
+                    merchant_id TEXT NOT NULL REFERENCES merchants(id),
                     amount_minor INTEGER NOT NULL CHECK (amount_minor > 0),
                     currency TEXT NOT NULL CHECK (length(currency) = 3),
                     description TEXT NOT NULL,
@@ -85,8 +97,37 @@ class PaymentStore:
                     response_json TEXT NOT NULL,
                     PRIMARY KEY (scope, key)
                 );
+
                 """
             )
+
+    def create_merchant(self, name):
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 120:
+            raise ValidationError("name deve ter entre 1 e 120 caracteres.")
+        merchant_id = str(uuid.uuid4())
+        api_key = f"ep_test_{secrets.token_urlsafe(32)}"
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO merchants (id, name, api_key_hash, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (merchant_id, name.strip(), hashlib.sha256(api_key.encode()).hexdigest(), _now()),
+            )
+        return {"id": merchant_id, "name": name.strip(), "api_key": api_key}
+
+    def authenticate_merchant(self, api_key):
+        if not isinstance(api_key, str) or not api_key.startswith("ep_test_"):
+            raise UnauthorizedError("Credencial de lojista inválida.")
+        key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+        with self._connect() as connection:
+            merchant = connection.execute(
+                "SELECT id, name, created_at FROM merchants WHERE api_key_hash = ?",
+                (key_hash,),
+            ).fetchone()
+        if merchant is None:
+            raise UnauthorizedError("Credencial de lojista inválida.")
+        return dict(merchant)
 
     @staticmethod
     def _validate_idempotency_key(key):
@@ -120,20 +161,17 @@ class PaymentStore:
             ),
         )
 
-    def create_checkout(self, payload, idempotency_key):
+    def create_checkout(self, payload, idempotency_key, merchant_id):
         self._validate_idempotency_key(idempotency_key)
         if not isinstance(payload, dict):
             raise ValidationError("O corpo da requisição deve ser um objeto JSON.")
-        allowed = {"merchant_id", "amount_minor", "currency", "description"}
+        allowed = {"amount_minor", "currency", "description"}
         if payload.keys() - allowed:
             raise ValidationError("A requisição contém campos não suportados.")
 
-        merchant_id = payload.get("merchant_id")
         amount_minor = payload.get("amount_minor")
         currency = payload.get("currency")
         description = payload.get("description", "")
-        if not isinstance(merchant_id, str) or not merchant_id.strip() or len(merchant_id) > 128:
-            raise ValidationError("merchant_id deve ser uma string não vazia de até 128 caracteres.")
         if type(amount_minor) is not int or amount_minor <= 0:
             raise ValidationError("amount_minor deve ser um inteiro positivo em unidades mínimas.")
         if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
@@ -142,13 +180,13 @@ class PaymentStore:
             raise ValidationError("description deve ser uma string de até 500 caracteres.")
 
         clean_payload = {
-            "merchant_id": merchant_id.strip(),
+            "merchant_id": merchant_id,
             "amount_minor": amount_minor,
             "currency": currency,
             "description": description,
         }
         request_hash = _canonical_hash(clean_payload)
-        scope = "checkout"
+        scope = f"checkout:{merchant_id}"
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._idempotent_response(connection, scope, idempotency_key, request_hash)
@@ -180,16 +218,17 @@ class PaymentStore:
             self._save_idempotency(connection, scope, idempotency_key, request_hash, checkout)
             return checkout
 
-    def get_checkout(self, checkout_id):
+    def get_checkout(self, checkout_id, merchant_id):
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT * FROM checkouts WHERE id = ?", (checkout_id,)
+                "SELECT * FROM checkouts WHERE id = ? AND merchant_id = ?",
+                (checkout_id, merchant_id),
             ).fetchone()
         if row is None:
             raise NotFoundError("Checkout não encontrado.")
         return dict(row)
 
-    def process_payment(self, checkout_id, payload, idempotency_key):
+    def process_payment(self, checkout_id, payload, idempotency_key, merchant_id):
         self._validate_idempotency_key(idempotency_key)
         if not isinstance(payload, dict) or payload.keys() != {"outcome"}:
             raise ValidationError("Informe somente outcome: 'approved' ou 'declined'.")
@@ -199,7 +238,7 @@ class PaymentStore:
 
         request_payload = {"checkout_id": checkout_id, "outcome": outcome}
         request_hash = _canonical_hash(request_payload)
-        scope = "payment"
+        scope = f"payment:{merchant_id}"
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._idempotent_response(connection, scope, idempotency_key, request_hash)
@@ -207,7 +246,8 @@ class PaymentStore:
                 return replay
 
             checkout = connection.execute(
-                "SELECT * FROM checkouts WHERE id = ?", (checkout_id,)
+                "SELECT * FROM checkouts WHERE id = ? AND merchant_id = ?",
+                (checkout_id, merchant_id),
             ).fetchone()
             if checkout is None:
                 raise NotFoundError("Checkout não encontrado.")
@@ -263,13 +303,19 @@ class PaymentStore:
             self._save_idempotency(connection, scope, idempotency_key, request_hash, response)
             return response
 
-    def get_ledger_entries(self, transaction_id):
+    def get_ledger_entries(self, transaction_id, merchant_id):
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT transaction_id, account, side, amount_minor, currency, created_at
-                FROM ledger_entries WHERE transaction_id = ? ORDER BY id
+                SELECT ledger_entries.transaction_id, account, side,
+                       ledger_entries.amount_minor, ledger_entries.currency,
+                       ledger_entries.created_at
+                FROM ledger_entries
+                JOIN payments ON payments.id = ledger_entries.transaction_id
+                JOIN checkouts ON checkouts.id = payments.checkout_id
+                WHERE transaction_id = ? AND checkouts.merchant_id = ?
+                ORDER BY ledger_entries.id
                 """,
-                (transaction_id,),
+                (transaction_id, merchant_id),
             ).fetchall()
         return [dict(row) for row in rows]
