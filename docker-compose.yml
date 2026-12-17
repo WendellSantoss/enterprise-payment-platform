@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-payments}
+      POSTGRES_USER: ${POSTGRES_USER:-payments}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-change-me}
+    ports: ["5432:5432"]
+    volumes: ["postgres_data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-payments} -d ${POSTGRES_DB:-payments}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-payments}:${POSTGRES_PASSWORD:-local-change-me}@db:5432/${POSTGRES_DB:-payments}
+      CORS_ORIGINS: http://localhost:5173
+      PAYMENT_API_KEY: ${PAYMENT_API_KEY:-dev-sandbox-key}
+      ENVIRONMENT: development
+    ports: ["8000:8000"]
+    depends_on:
+      db: {condition: service_healthy}
+  frontend:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev"
+    ports: ["5173:5173"]
+    volumes: ["./frontend:/app", "/app/node_modules"]
+    environment:
+      VITE_API_URL: http://localhost:8000
+      VITE_API_KEY: ${PAYMENT_API_KEY:-dev-sandbox-key}
+    depends_on: [backend]
+volumes:
+  postgres_data:
