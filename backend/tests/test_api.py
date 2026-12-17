@@ -5,6 +5,7 @@ from sqlalchemy.pool import StaticPool
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+from app.core.config import settings
 from app.models.entities import LedgerEntry, Payment
 
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
@@ -20,7 +21,7 @@ def override_db():
 
 app.dependency_overrides[get_db] = override_db
 client = TestClient(app)
-HEADERS = {"X-API-Key": "dev-sandbox-key"}
+HEADERS = {"X-API-Key": settings.payment_api_key}
 
 def setup_function():
     Base.metadata.drop_all(engine)
