@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r backend/requirements.txt
+      - run: PYTHONPATH=backend pytest backend/tests -q
+        env:
+          DATABASE_URL: sqlite:///./ci.db
+          PAYMENT_API_KEY: ci-test-key
+          ENVIRONMENT: test
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - working-directory: frontend
+        run: npm install
+      - working-directory: frontend
+        run: npm run build
