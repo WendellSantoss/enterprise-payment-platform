@@ -6,10 +6,31 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import lojista_autenticado
 from app.db.session import get_db
-from app.models.entities import AuditLog, Checkout, LedgerEntry, Merchant, Payment
+from app.models.entities import AuditLog, Checkout, LedgerEntry, Merchant, Payment, WebhookDelivery, WebhookEndpoint
 from app.schemas.checkout import CheckoutCreate, PaymentCreate
 
 router = APIRouter(prefix="/api/v1", tags=["Checkouts e pagamentos"])
+
+
+def registrar_evento_webhook(db: Session, lojista_id: int, tipo: str, dados: dict) -> None:
+    destinos = (
+        db.query(WebhookEndpoint)
+        .filter(
+            WebhookEndpoint.merchant_id == lojista_id,
+            WebhookEndpoint.enabled.is_(True),
+        )
+        .all()
+    )
+    for destino in destinos:
+        db.add(
+            WebhookDelivery(
+                endpoint_id=destino.id,
+                event_type=tipo,
+                payload=json.dumps(dados, ensure_ascii=False),
+                status="pending",
+                attempts=0,
+            )
+        )
 
 
 def resposta_pagamento(pagamento: Payment, repeticao: bool = False) -> dict:
@@ -45,6 +66,17 @@ def criar_checkout(
             resource_id=checkout.public_id,
             metadata_json="{}",
         )
+    )
+    registrar_evento_webhook(
+        db,
+        lojista.id,
+        "checkout.created",
+        {
+            "checkout_id": checkout.public_id,
+            "amount_minor": checkout.amount_minor,
+            "currency": checkout.currency,
+            "status": checkout.status,
+        },
     )
     db.commit()
     db.refresh(checkout)
@@ -192,6 +224,18 @@ def simular_pagamento(
                 {"resultado": payload.outcome, "chave_idempotencia_utilizada": bool(chave_idempotencia)}
             ),
         )
+    )
+    registrar_evento_webhook(
+        db,
+        lojista.id,
+        "payment.simulated",
+        {
+            "payment_id": pagamento.public_id,
+            "checkout_id": checkout.public_id,
+            "amount_minor": pagamento.amount_minor,
+            "currency": pagamento.currency,
+            "status": pagamento.status,
+        },
     )
     db.commit()
     db.refresh(pagamento)
