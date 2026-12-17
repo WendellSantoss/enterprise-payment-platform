@@ -19,7 +19,7 @@ export function TabelaCheckouts({ checkouts, ocupado, aoPagar }: Props) {
               <tr key={checkout.id}>
                 <td>{checkout.description}<small>{checkout.id.slice(0, 8)}…</small></td>
                 <td>{formatarMoeda(checkout.amount_minor, checkout.currency)}</td>
-                <td><span className={"status " + checkout.status}>{checkout.status}</span></td>
+                <td><span className={"status " + checkout.status}>{checkout.status === "paid" ? "Pago" : checkout.status === "declined" ? "Recusado" : "Aberto"}</span></td>
                 <td>{checkout.status === "open" ? <>
                   <button className="mini" disabled={ocupado} onClick={() => aoPagar(checkout.id, "approved")}>Aprovar</button>{" "}
                   <button className="mini danger" disabled={ocupado} onClick={() => aoPagar(checkout.id, "declined")}>Recusar</button>
