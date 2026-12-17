@@ -11,6 +11,8 @@ Este repositório é um laboratório de engenharia de software. Não processa di
 - O acesso pode ser desativado pelo endpoint administrativo.
 - A chave de idempotência tem restrição única por lojista no banco.
 - Ações de criação e desativação de lojistas são registradas para auditoria.
+- Eventos de checkout e pagamento são registrados em uma caixa de saída (outbox) por lojista.
+- O segredo do destino de webhook é exibido somente no cadastro e armazenado como hash.
 
 ## Configuração local
 
@@ -26,4 +28,4 @@ As chaves padrão `dev-sandbox-key` e `dev-admin-key` são públicas e servem so
 - Testes de segurança, revisão independente e plano de resposta a incidentes.
 - Integração certificada com provedores de pagamento e avaliação de requisitos regulatórios.
 
-A aplicação não deve ser implantada em produção nem utilizada para dados financeiros reais.
+A caixa de saída ainda não envia requisições HTTP, não assina mensagens HMAC e não executa retentativas. O segredo de webhook ainda não participa de um fluxo de entrega. A aplicação não deve ser implantada em produção nem utilizada para dados financeiros reais.
