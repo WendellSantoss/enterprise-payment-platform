@@ -23,7 +23,7 @@ O container do backend aplica as migrations Alembic antes de iniciar a API.
 - OpenAPI/Swagger: http://localhost:8000/docs
 - Health: http://localhost:8000/health
 
-A chave padrão `dev-sandbox-key` é exclusivamente local. Configure uma chave própria em `.env`; não publique segredos nem use essa configuração em produção.
+A chave padrão `dev-sandbox-key` é exclusivamente local. Ela cria/acessa somente o lojista de demonstração no ambiente development. O painel administrativo de sandbox usa `dev-admin-key` por padrão para provisionar lojistas e emitir chaves individuais. Configure ambas em `.env`; não publique segredos nem use essas configurações em produção.
 
 ## Testes
 
@@ -44,6 +44,10 @@ PYTHONPATH=. pytest tests -q
 
 O CI executa migrations em PostgreSQL 16, testes do backend e build do frontend em cada push/PR.
 
+## Lojistas e credenciais
+
+O endpoint administrativo `POST /api/v1/admin/merchants` cria um lojista e retorna uma chave `ep_test_...` uma única vez. Envie-a no header `X-API-Key` para criar e consultar checkouts isolados por lojista. O endpoint `POST /api/v1/admin/merchants/{id}/disable` revoga o acesso desativando o lojista. Ambos exigem `X-Admin-API-Key`. As chaves de lojista são armazenadas como hashes SHA-256, nunca em texto puro.
+
 ## Idempotência de pagamentos
 
 O endpoint `POST /api/v1/checkouts/{checkout_id}/payments` aceita o header opcional `Idempotency-Key` (8 a 128 caracteres). Repetir a mesma solicitação com a mesma chave e lojista retorna o pagamento já criado, sem duplicar lançamentos no ledger. Reutilizar a chave com outro checkout ou resultado retorna HTTP 409. Sem a chave, a proteção existente contra pagar um checkout encerrado continua retornando HTTP 409.
@@ -61,4 +65,4 @@ tests/         testes do MVP original
 
 ## Limitações conhecidas
 
-A aplicação full stack permanece uma base de sandbox. A chave de API é uma credencial única de demonstração, não há cadastro real de lojistas, worker de webhooks, reembolsos, conciliação, RBAC, rate limiting ou observabilidade. A idempotência na API reduz repetições de chamadas, mas ainda requer testes de concorrência e tratamento operacional antes de qualquer uso além do sandbox. Não implante em produção.
+A aplicação full stack permanece uma base de sandbox. O provisionamento de lojistas e as chaves individuais são demonstrativos e dependem de uma única chave administrativa compartilhada; não há RBAC, rotação granular de chaves, worker de webhooks, reembolsos, conciliação, rate limiting ou observabilidade. A idempotência na API reduz repetições de chamadas, mas ainda requer testes de concorrência e tratamento operacional antes de qualquer uso além do sandbox. Não implante em produção.
