@@ -8,7 +8,7 @@ from app.db.base import Base
 from app.db.session import engine as configured_engine
 from app.db.session import get_db
 from app.main import app
-from app.models.entities import LedgerEntry, Payment
+from app.models.entities import LedgerEntry, Payment, WebhookDelivery, WebhookEndpoint
 
 engine = create_engine(
     "sqlite://",
@@ -179,3 +179,39 @@ def test_configured_database_accepts_full_schema():
         "audit_logs",
     } <= tables
     Base.metadata.drop_all(configured_engine)
+
+
+def test_webhook_outbox_records_checkout_and_payment_events():
+    endpoint = client.post(
+        "/api/v1/webhooks/endpoints",
+        headers=HEADERS,
+        json={"url": "https://example.test/events"},
+    )
+    assert endpoint.status_code == 201
+    secret = endpoint.json()["secret"]
+
+    with TestingSession() as db:
+        stored = db.query(WebhookEndpoint).filter_by(id=endpoint.json()["id"]).one()
+        assert stored.secret_hash != secret
+        assert stored.secret_hash
+        assert stored.enabled is True
+
+    checkout = create_checkout(2400)
+    deliveries = client.get("/api/v1/webhooks/deliveries", headers=HEADERS)
+    assert deliveries.status_code == 200
+    assert [item["event_type"] for item in deliveries.json()] == ["checkout.created"]
+
+    payment = client.post(
+        f"/api/v1/checkouts/{checkout['id']}/payments",
+        headers=HEADERS,
+        json={"outcome": "approved"},
+    )
+    assert payment.status_code == 200
+
+    deliveries = client.get("/api/v1/webhooks/deliveries", headers=HEADERS)
+    assert deliveries.status_code == 200
+    assert {item["event_type"] for item in deliveries.json()} == {
+        "checkout.created",
+        "payment.simulated",
+    }
+    assert all(item["status"] == "pending" for item in deliveries.json())
