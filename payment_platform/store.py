@@ -319,3 +319,50 @@ class PaymentStore:
                 (transaction_id, merchant_id),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def list_checkouts(self, merchant_id, limit):
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT checkouts.*, payments.id AS payment_id, payments.outcome,
+                       payments.provider_reference
+                FROM checkouts
+                LEFT JOIN payments ON payments.checkout_id = checkouts.id
+                WHERE checkouts.merchant_id = ?
+                ORDER BY checkouts.created_at DESC
+                LIMIT ?
+                """,
+                (merchant_id, limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_dashboard_summary(self, merchant_id):
+        with self._connect() as connection:
+            counts = connection.execute(
+                """
+                SELECT status, COUNT(*) AS count
+                FROM checkouts
+                WHERE merchant_id = ?
+                GROUP BY status
+                """,
+                (merchant_id,),
+            ).fetchall()
+            volumes = connection.execute(
+                """
+                SELECT checkouts.currency, SUM(checkouts.amount_minor) AS amount_minor
+                FROM checkouts
+                JOIN payments ON payments.checkout_id = checkouts.id
+                WHERE checkouts.merchant_id = ? AND payments.outcome = 'approved'
+                GROUP BY checkouts.currency
+                ORDER BY checkouts.currency
+                """,
+                (merchant_id,),
+            ).fetchall()
+        result = {"created": 0, "paid": 0, "failed": 0}
+        for row in counts:
+            result[row["status"]] = row["count"]
+        return {
+            "checkouts": sum(result.values()),
+            "by_status": result,
+            "approved_volume": [dict(row) for row in volumes],
+        }

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101827">
+    <title>Painel do lojista | Enterprise Payments</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/dashboard" aria-label="Enterprise Payments, início">
+        <span class="brand-mark" aria-hidden="true">EP</span>
+        <span>Enterprise <strong>Payments</strong></span>
+      </a>
+      <div class="topbar-actions">
+        <span id="merchant-name" class="merchant-name">Painel do lojista</span>
+        <button id="logout-button" class="button button-quiet" type="button" hidden>Sair</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section id="login-panel" class="login-panel">
+        <div class="eyebrow">Área segura do lojista</div>
+        <h1>Acesse seu painel</h1>
+        <p>Use a chave de API de teste gerada no provisionamento da sua loja.</p>
+        <form id="login-form" class="stack">
+          <label for="api-key">Chave de API</label>
+          <input id="api-key" name="api-key" type="password" autocomplete="current-password"
+                 placeholder="ep_test_..." required>
+          <button class="button button-primary" type="submit">Entrar no painel</button>
+          <p id="login-error" class="error-message" role="alert"></p>
+        </form>
+        <p class="security-note">A chave fica somente nesta sessão do navegador. Nunca compartilhe sua credencial.</p>
+      </section>
+
+      <section id="dashboard-panel" hidden>
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">Visão geral</div>
+            <h1>Seu negócio, em tempo real</h1>
+            <p class="muted">Acompanhe checkouts e pagamentos simulados.</p>
+          </div>
+          <button id="refresh-button" class="button button-secondary" type="button">Atualizar dados</button>
+        </div>
+
+        <p id="dashboard-error" class="error-message" role="alert"></p>
+
+        <section class="metrics" aria-label="Resumo de vendas">
+          <article class="metric-card">
+            <span class="metric-label">Checkouts</span>
+            <strong id="metric-total" class="metric-value">0</strong>
+            <span class="metric-caption">Criados pela sua loja</span>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Aprovados</span>
+            <strong id="metric-paid" class="metric-value">0</strong>
+            <span class="metric-caption">Pagamentos confirmados</span>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Pendentes</span>
+            <strong id="metric-pending" class="metric-value">0</strong>
+            <span class="metric-caption">Aguardando simulação</span>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Recusados</span>
+            <strong id="metric-failed" class="metric-value">0</strong>
+            <span class="metric-caption">Pagamentos não aprovados</span>
+          </article>
+        </section>
+
+        <div class="content-grid">
+          <section class="panel create-panel">
+            <div class="panel-heading">
+              <div>
+                <div class="eyebrow">Nova venda</div>
+                <h2>Criar checkout</h2>
+              </div>
+              <span class="icon-badge" aria-hidden="true">＋</span>
+            </div>
+            <form id="checkout-form" class="stack">
+              <label for="description">Descrição do pedido</label>
+              <input id="description" name="description" maxlength="500"
+                     placeholder="Ex.: Pedido #1042">
+              <div class="form-row">
+                <div class="stack">
+                  <label for="amount">Valor</label>
+                  <input id="amount" name="amount" inputmode="decimal"
+                         placeholder="0,00" required>
+                </div>
+                <div class="stack">
+                  <label for="currency">Moeda</label>
+                  <select id="currency" name="currency">
+                    <option value="BRL">BRL · Real</option>
+                    <option value="USD">USD · Dólar</option>
+                    <option value="EUR">EUR · Euro</option>
+                  </select>
+                </div>
+              </div>
+              <button class="button button-primary" type="submit">Criar checkout</button>
+              <p id="checkout-message" class="form-message" role="status"></p>
+            </form>
+            <div class="simulation-note">
+              <strong>Modo de demonstração</strong>
+              <span>Os resultados são simulados; nenhum pagamento real é processado.</span>
+            </div>
+          </section>
+
+          <section class="panel transactions-panel">
+            <div class="panel-heading">
+              <div>
+                <div class="eyebrow">Atividade</div>
+                <h2>Checkouts recentes</h2>
+              </div>
+              <span class="count-pill" id="checkout-count">0</span>
+            </div>
+            <div id="checkout-list" class="checkout-list">
+              <div class="empty-state">Entre no painel para carregar seus checkouts.</div>
+            </div>
+          </section>
+        </div>
+      </section>
+    </main>
+    <footer class="footer">Enterprise Payments <span>·</span> Ambiente de demonstração</footer>
+  </body>
+</html>

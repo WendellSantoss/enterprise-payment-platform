@@ -91,6 +91,15 @@ class PaymentApiTests(unittest.TestCase):
         self.assertEqual(sum(e["amount_minor"] for e in entries if e["side"] == "debit"), 1250)
         self.assertEqual(sum(e["amount_minor"] for e in entries if e["side"] == "credit"), 1250)
 
+        status, dashboard = self.request("GET", "/v1/dashboard")
+        self.assertEqual(status, 200)
+        self.assertEqual(dashboard["by_status"]["paid"], 1)
+        self.assertEqual(dashboard["approved_volume"], [{"currency": "BRL", "amount_minor": 1250}])
+
+        status, checkout_list = self.request("GET", "/v1/checkouts?limit=10")
+        self.assertEqual(status, 200)
+        self.assertEqual(checkout_list["checkouts"][0]["payment_id"], payment["id"])
+
     def test_idempotent_replay_and_key_payload_conflict(self):
         payload = {
             "amount_minor": 2500,
@@ -196,6 +205,17 @@ class PaymentApiTests(unittest.TestCase):
         )
         self.assertEqual(status, 401)
         self.assertIn("Bearer", body["error"])
+
+    def test_dashboard_frontend_is_served_with_security_headers(self):
+        response = urlopen(self.base_url + "/dashboard")
+        self.assertEqual(response.status, 200)
+        self.assertIn("text/html", response.headers["Content-Type"])
+        self.assertIn("default-src 'self'", response.headers["Content-Security-Policy"])
+        self.assertIn("Acesse seu painel", response.read().decode())
+
+        script = urlopen(self.base_url + "/assets/app.js")
+        self.assertEqual(script.status, 200)
+        self.assertIn("javascript", script.headers["Content-Type"])
 
 
 if __name__ == "__main__":
