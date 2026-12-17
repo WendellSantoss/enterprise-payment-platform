@@ -36,7 +36,7 @@ def current_merchant(
 
     # Keep a single local demo credential for the included dashboard only.
     if (
-        settings.environment == "development"
+        settings.environment in {"development", "test"}
         and hmac.compare_digest(x_api_key, settings.payment_api_key)
     ):
         merchant = db.query(Merchant).filter(Merchant.email == "demo@example.test").first()
