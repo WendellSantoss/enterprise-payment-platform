@@ -113,6 +113,15 @@ textarea:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px
 .event-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
 .event-name { color: var(--ink); font-size: 12px; font-weight: 700; }
 .event-date { margin-top: 4px; color: var(--muted); font-size: 10px; }
+.balance-list { margin: -4px 0 18px; }
+.balance-row, .payout-row { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.balance-row:first-child { border-top: 0; }
+.balance-row strong { font-size: 14px; }
+.payout-form { padding-top: 12px; border-top: 1px solid var(--line); }
+.payout-history-heading { margin: 20px 0 4px; color: var(--muted); font-size: 11px; font-weight: 750; }
+.payout-row { color: #43506a; font-size: 11px; }
+.payout-row time { color: var(--muted); font-size: 10px; }
+.payout-row:first-of-type { border-top: 1px solid var(--line); }
 
 .login-panel { width: min(460px, 100%); margin: 6vh auto; padding: clamp(24px, 5vw, 42px); }
 .login-panel h1 { margin-bottom: 10px; font-size: 28px; }

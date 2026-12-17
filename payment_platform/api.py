@@ -100,6 +100,25 @@ def make_handler(store, admin_token=None):
                     return self._send_json(
                         200, store.get_dashboard_summary(merchant["id"])
                     )
+                if path == "/v1/balances":
+                    merchant = self._merchant()
+                    return self._send_json(
+                        200, {"balances": store.get_balances(merchant["id"])}
+                    )
+                if path == "/v1/payouts":
+                    merchant = self._merchant()
+                    query = parse_qs(parsed_url.query)
+                    limit_value = query.get("limit", ["25"])[0]
+                    try:
+                        limit = int(limit_value)
+                    except ValueError as exc:
+                        raise ValidationError("limit deve ser um inteiro entre 1 e 100.") from exc
+                    if not 1 <= limit <= 100:
+                        raise ValidationError("limit deve ser um inteiro entre 1 e 100.")
+                    return self._send_json(
+                        200,
+                        {"payouts": store.list_payouts(merchant["id"], limit)},
+                    )
                 if path == "/v1/webhooks/events":
                     merchant = self._merchant()
                     query = parse_qs(parsed_url.query)
@@ -175,6 +194,12 @@ def make_handler(store, admin_token=None):
                 if path == "/v1/reconciliation/import":
                     merchant = self._merchant()
                     result = store.import_reconciliation(
+                        payload, idempotency_key, merchant["id"]
+                    )
+                    return self._send_json(201, result)
+                if path == "/v1/payouts":
+                    merchant = self._merchant()
+                    result = store.create_payout(
                         payload, idempotency_key, merchant["id"]
                     )
                     return self._send_json(201, result)
