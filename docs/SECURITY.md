@@ -1,7 +1,29 @@
-# Segurança e limites
+# Segurança e limites da aplicação
 
-Este repositório é um laboratório de engenharia de software. Não processa dinheiro real, não recebe nem armazena PAN/CVV, não integra adquirentes e não possui certificação PCI DSS. Os estados de pagamento são simulações.
+Este repositório é um laboratório de engenharia de software. Não processa dinheiro real, não se conecta a adquirentes, não recebe nem armazena número de cartão ou código de segurança e não possui certificação PCI DSS. Todos os resultados de pagamento são simulados.
 
-A API full stack permite provisionar lojistas por um endpoint administrativo protegido por `X-Admin-API-Key`. Cada lojista recebe uma chave de sandbox exibida somente na criação; a API armazena o hash SHA-256 e permite desativar o lojista. O dashboard local continua usando a credencial global de demonstração, disponível somente no ambiente development.
+## Controles existentes
 
-As chaves padrão `dev-sandbox-key` e `dev-admin-key` são públicas e servem exclusivamente para desenvolvimento local. Antes de qualquer exposição pública, implemente autenticação administrativa real, armazenamento de segredos em cofre, rotação/revogação individual de credenciais, RBAC, HTTPS, rate limiting, proteção contra abuso, auditoria de acesso administrativo e testes de segurança. Também são necessários testes de concorrência para idempotência e observabilidade operacional.
+- A API exige a chave `X-API-Key` para operações de lojista.
+- Cada lojista provisionado recebe uma chave aleatória de sandbox.
+- A aplicação armazena o hash SHA-256 da chave, não o valor original.
+- As consultas de checkout são filtradas pelo lojista autenticado.
+- O acesso pode ser desativado pelo endpoint administrativo.
+- A chave de idempotência tem restrição única por lojista no banco.
+- Ações de criação e desativação de lojistas são registradas para auditoria.
+
+## Configuração local
+
+As chaves padrão `dev-sandbox-key` e `dev-admin-key` são públicas e servem somente para desenvolvimento local. Não as utilize em ambientes compartilhados ou publicados. Configure valores próprios no arquivo `.env` e não versione segredos.
+
+## Itens necessários antes de qualquer uso real
+
+- Identidade administrativa robusta, autenticação multifator e autorização por papéis.
+- Cofre de segredos e rotação individual de credenciais.
+- HTTPS obrigatório, limitação de requisições e proteção contra abuso.
+- Política de retenção, privacidade, auditoria e monitoramento.
+- Tratamento transacional de conflitos concorrentes na idempotência.
+- Testes de segurança, revisão independente e plano de resposta a incidentes.
+- Integração certificada com provedores de pagamento e avaliação de requisitos regulatórios.
+
+A aplicação não deve ser implantada em produção nem utilizada para dados financeiros reais.
