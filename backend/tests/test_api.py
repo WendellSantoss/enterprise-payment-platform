@@ -47,6 +47,43 @@ def create_checkout(amount=1000):
     return response.json()
 
 
+def test_admin_can_create_isolated_merchant_and_revoke_its_key():
+    admin_headers = {"X-Admin-API-Key": settings.admin_api_key}
+    created = client.post(
+        "/api/v1/admin/merchants",
+        headers=admin_headers,
+        json={"name": "Loja Teste", "email": "loja-teste@example.test"},
+    )
+    assert created.status_code == 201
+    issued_key = created.json()["api_key"]
+    merchant_headers = {"X-API-Key": issued_key}
+
+    checkout = client.post(
+        "/api/v1/checkouts",
+        headers=merchant_headers,
+        json={"amount_minor": 3500, "currency": "BRL", "description": "Pedido isolado"},
+    )
+    assert checkout.status_code == 201
+    assert len(client.get("/api/v1/checkouts", headers=merchant_headers).json()) == 1
+    assert client.get("/api/v1/checkouts", headers=HEADERS).json() == []
+
+    disabled = client.post(
+        f"/api/v1/admin/merchants/{created.json()['id']}/disable",
+        headers=admin_headers,
+    )
+    assert disabled.status_code == 200
+    assert client.get("/api/v1/checkouts", headers=merchant_headers).status_code == 401
+
+
+def test_admin_endpoint_rejects_invalid_admin_key():
+    response = client.post(
+        "/api/v1/admin/merchants",
+        headers={"X-Admin-API-Key": "wrong-admin-key"},
+        json={"name": "Loja Inválida", "email": "loja-invalida@example.test"},
+    )
+    assert response.status_code == 401
+
+
 def test_checkout_requires_api_key():
     response = client.get("/api/v1/checkouts")
     assert response.status_code == 401
